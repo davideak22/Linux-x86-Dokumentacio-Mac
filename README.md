@@ -17,7 +17,8 @@
 7. [A szerver indítása és az SSH szolgáltatás konfigurálása](#7-a-szerver-indítása-és-az-ssh-szolgáltatás-konfigurálása)
 8. [Csatlakozás a Mac termináljából](#8-csatlakozás-a-mac-termináljából)
 9. [Kényelmi funkciók és laboratóriumi eszközök](#9-kényelmi-funkciók-és-laboratóriumi-eszközök)
-10. [Gyakori kérdések és hibaelhárítás (FAQ)](#10-gyakori-kérdések-és-hibaelhárítás-faq)
+11. [Megosztott mappa csatolása (VirtFS / 9p Shared Folder)](#10-megosztott-mappa-csatolása-virtfs--9p-shared-folder)
+12. [Gyakori kérdések és hibaelhárítás (FAQ)](#11-gyakori-kérdések-és-hibaelhárítás-faq)
 
 ---
 
@@ -629,7 +630,133 @@ _(Ez igazolja, hogy a környezet valóban 64 bites Intel/AMD utasításkészlett
 
 ---
 
-## 10. Gyakori kérdések és hibaelhárítás (FAQ)
+## 10. Megosztott mappa csatolása (VirtFS / 9p Shared Folder)
+
+A 3.7. pontban kijelölt megosztott mappa (pl. `Ubuntu-server` a Mac-eden) lehetővé teszi, hogy fájlokat ossz meg a macOS és az emulált Ubuntu rendszer között. Így a Mac kényelmes felületén (vagy kedvenc szerkesztődben) írt fájlok közvetlenül elérhetővé válnak az emulált Linux gépen is.
+
+Ahhoz, hogy az Ubuntu Serveren elérd és írni/olvasni tudd ezt a mappát, be kell állítani az UTM-ben a megosztási módot, majd fel kell csatolni (mount) a Linux fájlrendszerbe.
+
+---
+
+### 10.1. A megosztás ellenőrzése az UTM beállításaiban
+
+1. Állítsd le a virtuális gépet (`sudo poweroff`), majd nyisd meg a gép beállításait (**Edit** / csúszkák ikon).
+2. A bal oldali menüben kattints a **`Sharing`** (Megosztás) fülre.
+3. Győződj meg a következőkről:
+   - **Directory Share Mode:** Állítsd **`VirtFS`**-re!
+   - **Path:** Legyen betallózva a Mac-en lévő megosztani kívánt mappa (pl. `Ubuntu-server`).
+   - **Read Only:** Ne legyen bepipálva, ha írni is szeretnél a mappába!
+4. Kattints a **`Save`** gombra, majd indítsd el a virtuális gépet.
+
+![Megosztott mappa beállítása UTM-ben](./utm/Screenshot%202026-11-11%20at%2009.26.png)
+
+---
+
+### 10.2. A csatolási pont létrehozása és kézi csatolás
+
+Jelentkezz be az Ubuntuba (SSH-n vagy a konzolon keresztül), majd hozd létre a csatolási pontot (mount point):
+
+```bash
+sudo mkdir -p /mnt/utm
+```
+
+Ezután a következő paranccsal tudod felcsatolni a megosztott mappát (az UTM a `share` címkét használja megosztási névként):
+
+```bash
+sudo mount -t 9p -o trans=virtio,version=9p2000.L,rw,_netdev share /mnt/utm
+```
+
+> [!NOTE]
+> Ha szeretnéd leválasztani a csatolást, azt a következő paranccsal teheted meg:
+>
+> ```bash
+> cd ~
+> sudo umount /mnt/utm
+> ```
+
+---
+
+### 10.3. Írási jogosultságok kezelése a megosztott mappában
+
+VirtFS (9p) használatakor előfordulhat, hogy normál felhasználóként (`touch /mnt/utm/test.txt`) `Permission denied` hibát kapsz, és csak `sudo`-val enged új fájlt létrehozni (`sudo touch /mnt/utm/test.txt`).
+
+Ennek megoldására két kényelmes opció létezik:
+
+#### 1. Megoldás: Csatolás a felhasználó UID és GID azonosítójával (Ajánlott)
+
+Ha kézzel csatolod a megosztást, add meg a saját felhasználód azonosítóját (alapértelmezett Ubuntu felhasználónál ez `1000`):
+
+```bash
+sudo mount -t 9p -o trans=virtio,version=9p2000.L,uid=1000,gid=1000 share /mnt/utm
+```
+
+_(A saját felhasználói és csoportazonosítódat az `id -u` és `id -g` parancsokkal ellenőrizheted)._
+
+Ezzel a csatolási beállítással a Linux a te felhasználód tulajdonaként látja a fájlokat, így normál felhasználóként is tudsz fájlokat létrehozni és módosítani `sudo` nélkül.
+
+#### 2. Megoldás: Jogosultságok módosítása a csatolási ponton
+
+Ha a mappa már fel van csatolva, adhatsz írási jogot a felhasználódnak vagy mindenkinek:
+
+```bash
+sudo chmod 777 /mnt/utm
+```
+
+vagy tulajdonba veheted a mappát:
+
+```bash
+sudo chown -R $USER:$USER /mnt/utm
+```
+
+Teszteld a fájllétrehozást sima felhasználóként:
+
+```bash
+touch /mnt/utm/test.txt
+ls -la /mnt/utm
+```
+
+---
+
+### 10.4. Automatikus felcsatolás rendszerindításkor (`/etc/fstab`)
+
+Hogy ne kelljen minden gépindítás után manuálisan beírni a `mount` parancsot, add hozzá a csatolási szabályt az `/etc/fstab` konfigurációs fájlhoz.
+
+1. Nyisd meg az `/etc/fstab` fájlt szerkesztésre:
+
+   ```bash
+   sudo nano /etc/fstab
+   ```
+
+2. Gépeld be (vagy illeszd be) az alábbi sort a fájl végére:
+
+   ```plaintext
+   share /mnt/utm 9p trans=virtio,version=9p2000.L,rw,_netdev,nofail,uid=1000,gid=1000 0 0
+   ```
+
+   > [!TIP]
+   >
+   > - `share`: Az UTM VirtFS alapértelmezett megosztás-azonosítója.
+   > - `/mnt/utm`: A célkönyvtár a virtuális gépen belül.
+   > - `9p`: A VirtFS által használt hálózati fájlrendszer protokoll.
+   > - `_netdev`: Megvárja, amíg a hálózati alrendszer és az eszköz inicializálódik a csatolás előtt.
+   > - `nofail`: Nem akadályozza meg a rendszer indulását (bootolását), ha az eszköz valamiért éppen nem elérhető.
+   > - `uid=1000,gid=1000`: Biztosítja, hogy az elsődleges felhasználód közvetlenül írhassa/olvashassa a mappát.
+
+3. Mentsd el a módosításokat a Nano szerkesztőben:
+   - Nyomd le a **`Ctrl + O`** billentyűkombinációt, majd nyomj **`Enter`**-t a mentéshez.
+   - Nyomd le a **`Ctrl + X`** billentyűkombinációt a kilépéshez.
+
+4. Ellenőrizd, hogy hibamentesen működik-e a bejegyzés (nem dob hibát):
+
+   ```bash
+   sudo mount -a
+   ```
+
+Innentől kezdve minden virtuális gép indításakor a `/mnt/utm` mappa automatikusan rendelkezésre áll a Mac-en megosztott tartalommal!
+
+---
+
+## 11. Gyakori kérdések és hibaelhárítás (FAQ)
 
 ### K: Telepíthetek grafikus felületet (Desktop / GUI) az Ubuntu Serverre?
 
