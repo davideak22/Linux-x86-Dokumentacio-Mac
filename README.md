@@ -794,3 +794,36 @@ Igen, az emuláció (ARM processzor futtat x86 kódokat) számításigényes. Ez
 
 > Készült a **Babeș–Bolyai Tudományegyetem** _Számítási rendszerek architektúrája_ kurzusához.  
 > Kérdések vagy problémák esetén fordulj a laborvezetőhöz!
+
+---
+
+## 12. Automatikus telepítés AI segítségével (opcionális)
+
+Ha nem szeretnéd kézzel végigkattintani a fenti lépéseket, a teljes `x86_64` Ubuntu Server környezet (UTM virtuális gép, unattended Ubuntu telepítés, SSH beállítás, megosztott mappa és Assembly eszközlánc) automatikusan is feltelepíthető egy helyi AI kódoló ügynök segítségével.
+
+> [!NOTE]
+> A fenti kézi telepítési útmutató továbbra is teljes mértékben elérhető és használható — az AI-alapú telepítés opcionális kényelmi lehetőség.
+
+### Mire érdemes figyelni?
+
+- **Helyi terminálos AI szükséges:** A promptot egy olyan, **a saját Mac-eden helyben futó** AI ügynökbe illeszd be, amely rendelkezik terminál-hozzáféréssel (pl. Codex CLI, Claude Code, Gemini CLI vagy hasonló helyi eszköz). Böngészős chatfelületek nem tudnak parancsokat futtatni a gépeden.
+- **Engedélyek és biztonsági jóváhagyások:** A telepítés során a macOS kérhet rendszergazdai (`sudo`) jelszót vagy biztonsági jóváhagyást (pl. Gatekeeper, illetve *Automation* engedély a Terminál és az UTM között). Ezeket mindig manuálisan hagyd jóvá.
+- **Kérdések és terv jóváhagyása a módosítások előtt:** Az AI először csak megvizsgálja a gépedet, megkérdezi tőled a megosztott mappa helyét és a szükséges beállításokat, bemutat egy teljes telepítési tervet, és csak a jóváhagyásod után végez módosításokat.
+- **Megosztott munkakönyvtár:** A kiválasztott Mac-es mappád az Ubuntu rendszeren belül pontosan a **`/mnt/utm`** elérési úton lesz elérhető, írási és olvasási jogosultsággal.
+- **Részletes technikai specifikáció:** Az AI által követett teljes műszaki útmutató az [AI_SETUP.md](./AI_SETUP.md) fájlban található.
+
+### Másolható prompt az AI ügynök számára
+
+Másold ki és illeszd be az alábbi szöveget a helyi terminálos AI ügynökbe:
+
+```text
+Töltsd le ideiglenesen a https://github.com/davideak22/Linux-x86-Dokumentacio-Mac repozitóriumot egy egyedi ideiglenes mappába, majd olvasd el teljes egészében az AI_SETUP.md és a README.md fájlokat.
+
+Kövesd szigorúan az AI_SETUP.md telepítési specifikációját:
+1. Először csak olvasási műveletekkel vizsgáld meg a helyi macOS rendszeremet.
+2. Mielőtt bármit módosítanál, tedd fel a szükséges kérdéseket (megosztott mappa, felhasználónév, VM név, erőforrások, VS Code integráció, tantárgyi fájlok).
+3. Mutass be egy teljes telepítési tervet, és várd meg a kifejezett jóváhagyásomat.
+4. Kizárólag terminálparancsokat és támogatott programozott felületeket (pl. osascript/UTM AppleScript, utmctl, hdiutil, SSH, Subiquity Autoinstall) használj — tilos a grafikus felületen szimulált kattintás vagy billentyűleütés.
+5. Ellenőrizd az összes kötelező elfogadási kritériumot (beleértve az SSH-t, a /mnt/utm megosztást normál felhasználói írással, a NASM/GCC/binutils fordítást-futtatást és az újraindítás utáni megmaradást).
+6. Végig magyar nyelven kommunikálj velem. Ha bármilyen megoldhatatlan akadályba ütközöl, állj meg és írd le pontosan a hibát ahelyett, hogy sikeresnek jelentenéd a telepítést.
+```
