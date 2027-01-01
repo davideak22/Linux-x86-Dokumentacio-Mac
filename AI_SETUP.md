@@ -93,7 +93,11 @@ LOG_DIR="${STATE_DIR}/logs"
 INSTALL_ID="${INSTALL_ID:-$(uuidgen | tr '[:upper:]' '[:lower:]')}"
 STATE_FILE="${STATE_DIR}/install-${INSTALL_ID}.json"
 
-# Portable macOS command-level timeout helper (GNU timeout is not native on macOS)
+# Portable macOS command-level timeout helper (GNU timeout is not native on macOS).
+# Terminates the local process group with SIGTERM -> SIGKILL and returns 124 on timeout.
+# IMPORTANT: Exit 124 cancels only the local CLI client, NOT an in-flight UTM or guest operation.
+# Before retrying any mutating command after exit 124, reconcile actual live state first
+# (e.g., utmctl list/status, findmnt, /etc/fstab, dpkg -s).
 run_with_timeout() {
   local secs="$1"
   shift
@@ -101,8 +105,17 @@ run_with_timeout() {
     my $t = shift @ARGV;
     my $pid = fork();
     die "fork failed: $!" unless defined $pid;
-    if ($pid == 0) { exec @ARGV or exit 127; }
-    local $SIG{ALRM} = sub { kill "TERM", $pid; select(undef, undef, undef, 1); kill "KILL", $pid; exit 124; };
+    if ($pid == 0) {
+      setpgrp(0, 0);
+      exec @ARGV or exit 127;
+    }
+    local $SIG{ALRM} = sub {
+      kill "TERM", -$pid;
+      select(undef, undef, undef, 1);
+      kill "KILL", -$pid;
+      waitpid($pid, 0);
+      exit 124;
+    };
     alarm $t;
     waitpid($pid, 0);
     alarm 0;
@@ -117,29 +130,40 @@ save_state() {
   mkdir -p "${STATE_DIR}" "${LOG_DIR}"
   chmod 700 "${STATE_DIR}"
 
-  # Concurrency protection via atomic mkdir lock + safe stale-lock detection/recovery
+  # Concurrency protection via atomic mkdir lock + safe stale-lock recovery
   local lock_dir="${STATE_DIR}/.lock"
   local locked=0
   for _ in $(seq 1 50); do
     if mkdir "${lock_dir}" 2>/dev/null; then
-      printf '%s %s\n' "$$" "$(date +%s)" > "${lock_dir}/owner"
+      # Atomically publish owner metadata so readers never observe partial content
+      printf '%s %s\n' "$$" "$(date +%s)" > "${lock_dir}/.owner.$$"
+      mv -f "${lock_dir}/.owner.$$" "${lock_dir}/owner"
       locked=1
       break
     fi
-    # Check for stale lock only when owner PID is dead or lock is >60s old with no live owner
     if [ -d "${lock_dir}" ]; then
-      local owner_pid="" owner_ts="" now_ts
+      local owner_pid="" owner_ts="" now_ts dir_mtime="" stale_detected=0
       now_ts="$(date +%s)"
       if [ -f "${lock_dir}/owner" ]; then
         read -r owner_pid owner_ts < "${lock_dir}/owner" 2>/dev/null || true
+        if [ -n "${owner_pid}" ] && [[ "${owner_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${owner_pid}" 2>/dev/null; then
+          stale_detected=1
+        elif [ -n "${owner_ts}" ] && [[ "${owner_ts}" =~ ^[0-9]+$ ]] && [ $((now_ts - owner_ts)) -gt 60 ] && { [ -z "${owner_pid}" ] || ! kill -0 "${owner_pid}" 2>/dev/null; }; then
+          stale_detected=1
+        fi
+      else
+        # Handle process killed between mkdir and owner-file creation (grace period: 15s)
+        dir_mtime="$(stat -f %m "${lock_dir}" 2>/dev/null || echo "${now_ts}")"
+        if [ $((now_ts - dir_mtime)) -gt 15 ]; then
+          stale_detected=1
+        fi
       fi
-      if [ -n "${owner_pid}" ] && [[ "${owner_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${owner_pid}" 2>/dev/null; then
-        local stale="${STATE_DIR}/.lock.stale.$$"
-        mv "${lock_dir}" "${stale}" 2>/dev/null && rm -rf "${stale}" || true
-        continue
-      elif [ -n "${owner_ts}" ] && [[ "${owner_ts}" =~ ^[0-9]+$ ]] && [ $((now_ts - owner_ts)) -gt 60 ] && { [ -z "${owner_pid}" ] || ! kill -0 "${owner_pid}" 2>/dev/null; }; then
-        local stale="${STATE_DIR}/.lock.stale.$$"
-        mv "${lock_dir}" "${stale}" 2>/dev/null && rm -rf "${stale}" || true
+      if [ "${stale_detected}" -eq 1 ]; then
+        # Atomic mv ensures only one concurrent recoverer wins and cleans up the stale lock
+        local stale="${STATE_DIR}/.lock.stale.$$.$RANDOM"
+        if mv "${lock_dir}" "${stale}" 2>/dev/null; then
+          rm -rf "${stale}" 2>/dev/null || true
+        fi
         continue
       fi
     fi
@@ -149,7 +173,13 @@ save_state() {
     echo "ERROR: Could not acquire state lock ${lock_dir} (held by live process)" >&2
     return 1
   fi
-  trap 'rm -rf "${lock_dir}" 2>/dev/null || true' RETURN
+  # Release lock ONLY if we still own it
+  trap '
+    if [ -f "${lock_dir}/owner" ]; then
+      read -r _own_pid _ < "${lock_dir}/owner" 2>/dev/null || true
+      [ "${_own_pid:-}" = "$$" ] && rm -rf "${lock_dir}" 2>/dev/null || true
+    fi
+  ' RETURN
 
   # Deterministic temp file (never glob stale temp files)
   local tmp_file
@@ -516,18 +546,26 @@ EOF
 chmod 600 "${SEED_DIR}/user-data"
 rm -f "${PW_HASH_FILE}"
 
-# Validate YAML syntax using native macOS Ruby Psych (no PyYAML required)
-/usr/bin/ruby -ryaml -e '
+# Validate user-data against the official Subiquity autoinstall JSON schema (plus YAML/structural checks)
+SCHEMA_FILE="${WORK_DIR}/autoinstall-schema.json"
+curl -fsSL --connect-timeout 15 --max-time 30 -o "${SCHEMA_FILE}" \
+  "https://raw.githubusercontent.com/canonical/subiquity/main/autoinstall-schema.json"
+
+/usr/bin/ruby -ryaml -rjson -e '
   raw = File.read(ARGV[0])
   raise "Missing #cloud-config header" unless raw.lines.first.to_s.strip == "#cloud-config"
   doc = YAML.safe_load(raw)
   ai = doc["autoinstall"] || raise("Missing autoinstall block")
+  schema = JSON.parse(File.read(ARGV[1]))
+  props = schema["properties"] || {}
+  ai.each_key { |k| raise "Key #{k} not defined in Subiquity autoinstall-schema.json" unless props.key?(k) }
   raise "Invalid version" unless ai["version"] == 1
   pw = ai.dig("identity", "password").to_s
   raise "Invalid identity password" unless pw == "!" || pw.start_with?("$6$")
   raise "Missing ssh authorized-keys" if Array(ai.dig("ssh", "authorized-keys")).empty?
-  raise "Expected shutdown: poweroff" unless ai["shutdown"] == "poweroff"
-' "${SEED_DIR}/user-data"
+  shutdown_enum = schema.dig("properties", "shutdown", "enum") || ["reboot", "poweroff"]
+  raise "Invalid shutdown value" unless shutdown_enum.include?(ai["shutdown"])
+' "${SEED_DIR}/user-data" "${SCHEMA_FILE}"
 
 SEED_ISO="${WORK_DIR}/seed.iso"
 hdiutil makehybrid -o "${SEED_ISO}" -iso -joliet -default-volume-name CIDATA "${SEED_DIR}"
@@ -824,23 +862,46 @@ fi
 # Ensure the student account has an active password for functional sudo (zero NOPASSWD:ALL)
 PW_STATUS="$(run_with_timeout 30 "${UTMCTL}" exec "${VM_UUID}" --cmd /usr/bin/passwd -S "${GUEST_USER}" | awk '{print $2}')"
 if [ "${PW_STATUS}" != "P" ]; then
-  # Prompt directly on /dev/tty (never printed, logged, or visible to the AI) and pipe to Ubuntu's native chpasswd
+  # Prompt directly on /dev/tty with xtrace disabled (secrets never logged or visible to the AI)
   (
+    set -euo pipefail
+    set +x
     stty -echo < /dev/tty
-    trap 'stty echo < /dev/tty' EXIT
-    printf 'Ubuntu jelszó beállítása (sudo használathoz): ' > /dev/tty
-    IFS= read -r pw1 < /dev/tty
-    printf '\nUbuntu jelszó újra: ' > /dev/tty
-    IFS= read -r pw2 < /dev/tty
-    printf '\n' > /dev/tty
-    test -n "${pw1}" && test "${pw1}" = "${pw2}"
+    trap 'stty echo < /dev/tty; unset pw1 pw2' EXIT
+    pw_ok=0
+    for _ in 1 2 3; do
+      printf 'Ubuntu jelszó beállítása (sudo használathoz): ' > /dev/tty
+      IFS= read -r pw1 < /dev/tty || true
+      printf '\nUbuntu jelszó újra: ' > /dev/tty
+      IFS= read -r pw2 < /dev/tty || true
+      printf '\n' > /dev/tty
+      if [ -z "${pw1}" ]; then
+        printf 'Hiba: a jelszó nem lehet üres.\n' > /dev/tty
+        continue
+      fi
+      if [ "${pw1}" != "${pw2}" ]; then
+        printf 'Hiba: a két jelszó nem egyezik.\n' > /dev/tty
+        continue
+      fi
+      pw_ok=1
+      break
+    done
+    if [ "${pw_ok}" -ne 1 ]; then
+      echo "ERROR: Valid confirmed password not provided; refusing to call chpasswd." >&2
+      exit 1
+    fi
     printf '%s:%s\n' "${GUEST_USER}" "${pw1}" | run_with_timeout 30 "${UTMCTL}" exec "${VM_UUID}" --input --cmd /usr/sbin/chpasswd
+    unset pw1 pw2
   )
   PW_STATUS="$(run_with_timeout 30 "${UTMCTL}" exec "${VM_UUID}" --cmd /usr/bin/passwd -S "${GUEST_USER}" | awk '{print $2}')"
 fi
 test "${PW_STATUS}" = "P"
-# Confirm student is in the sudo group
+# Verify intended sudo policy: student in sudo group AND no NOPASSWD rule granted
 run_with_timeout 30 "${UTMCTL}" exec "${VM_UUID}" --cmd /usr/bin/id -nG "${GUEST_USER}" | tr ' ' '\n' | grep -qx 'sudo'
+if run_with_timeout 30 "${UTMCTL}" exec "${VM_UUID}" --cmd /bin/sh -c "grep -RqsE 'NOPASSWD' /etc/sudoers.d/ 2>/dev/null"; then
+  echo "ERROR: Unexpected NOPASSWD rule found in /etc/sudoers.d/" >&2
+  exit 1
+fi
 ```
 
 #### 7.2. Idempotently Prepend Scoped Block in `~/.ssh/config` (First-Match Precedence & Conflict Check)
