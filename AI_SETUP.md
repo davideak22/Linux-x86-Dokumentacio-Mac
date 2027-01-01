@@ -83,15 +83,32 @@ DISCOVERY -> USER_INPUT -> PLAN_APPROVED -> HOST_PREPARED -> VM_CREATED
   -> TOOLCHAIN_VERIFIED -> REBOOT_VERIFIED -> COMPLETE
 ```
 
-### 3.1. Persistent State Helper (Per-Installation, Atomic, Locked, Corruption-Safe)
+### 3.1. Persistent State & Command Timeout Helpers (Per-Installation, Atomic, Stale-Lock Safe)
 
-Each installation uses a unique state file `${STATE_DIR}/install-${INSTALL_ID}.json` (created only **after** `PLAN_APPROVED`; never store passwords or private keys). Source this helper once `PLAN_APPROVED` passes and call `save_state` **only after** a stage's verification assertions pass:
+Each installation uses a unique state file `${STATE_DIR}/install-${INSTALL_ID}.json` (created only **after** `PLAN_APPROVED`; never store passwords or private keys). Source these helpers once `PLAN_APPROVED` passes and call `save_state` **only after** every verification assertion in a stage passes:
 
 ```bash
 STATE_DIR="${HOME}/.local/state/ac-linux-setup"
 LOG_DIR="${STATE_DIR}/logs"
 INSTALL_ID="${INSTALL_ID:-$(uuidgen | tr '[:upper:]' '[:lower:]')}"
 STATE_FILE="${STATE_DIR}/install-${INSTALL_ID}.json"
+
+# Portable macOS command-level timeout helper (GNU timeout is not native on macOS)
+run_with_timeout() {
+  local secs="$1"
+  shift
+  /usr/bin/perl -e '
+    my $t = shift @ARGV;
+    my $pid = fork();
+    die "fork failed: $!" unless defined $pid;
+    if ($pid == 0) { exec @ARGV or exit 127; }
+    local $SIG{ALRM} = sub { kill "TERM", $pid; select(undef, undef, undef, 1); kill "KILL", $pid; exit 124; };
+    alarm $t;
+    waitpid($pid, 0);
+    alarm 0;
+    exit(($? & 127) ? (128 + ($? & 127)) : ($? >> 8));
+  ' "${secs}" "$@"
+}
 
 save_state() {
   set -euo pipefail
@@ -100,21 +117,39 @@ save_state() {
   mkdir -p "${STATE_DIR}" "${LOG_DIR}"
   chmod 700 "${STATE_DIR}"
 
-  # Concurrency protection via atomic mkdir lock (bounded 10s wait)
+  # Concurrency protection via atomic mkdir lock + safe stale-lock detection/recovery
   local lock_dir="${STATE_DIR}/.lock"
   local locked=0
   for _ in $(seq 1 50); do
     if mkdir "${lock_dir}" 2>/dev/null; then
+      printf '%s %s\n' "$$" "$(date +%s)" > "${lock_dir}/owner"
       locked=1
       break
+    fi
+    # Check for stale lock only when owner PID is dead or lock is >60s old with no live owner
+    if [ -d "${lock_dir}" ]; then
+      local owner_pid="" owner_ts="" now_ts
+      now_ts="$(date +%s)"
+      if [ -f "${lock_dir}/owner" ]; then
+        read -r owner_pid owner_ts < "${lock_dir}/owner" 2>/dev/null || true
+      fi
+      if [ -n "${owner_pid}" ] && [[ "${owner_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${owner_pid}" 2>/dev/null; then
+        local stale="${STATE_DIR}/.lock.stale.$$"
+        mv "${lock_dir}" "${stale}" 2>/dev/null && rm -rf "${stale}" || true
+        continue
+      elif [ -n "${owner_ts}" ] && [[ "${owner_ts}" =~ ^[0-9]+$ ]] && [ $((now_ts - owner_ts)) -gt 60 ] && { [ -z "${owner_pid}" ] || ! kill -0 "${owner_pid}" 2>/dev/null; }; then
+        local stale="${STATE_DIR}/.lock.stale.$$"
+        mv "${lock_dir}" "${stale}" 2>/dev/null && rm -rf "${stale}" || true
+        continue
+      fi
     fi
     sleep 0.2
   done
   if [ "${locked}" -ne 1 ]; then
-    echo "ERROR: Could not acquire state lock ${lock_dir}" >&2
+    echo "ERROR: Could not acquire state lock ${lock_dir} (held by live process)" >&2
     return 1
   fi
-  trap 'rmdir "${lock_dir}" 2>/dev/null || true' RETURN
+  trap 'rm -rf "${lock_dir}" 2>/dev/null || true' RETURN
 
   # Deterministic temp file (never glob stale temp files)
   local tmp_file
@@ -352,8 +387,8 @@ mkdir -p "${ISO_DIR}"
 UBUNTU_BASE="https://releases.ubuntu.com/24.04"
 ISO_NAME="ubuntu-24.04.5-live-server-amd64.iso"
 
-curl -fsSL -o "${ISO_DIR}/SHA256SUMS" "${UBUNTU_BASE}/SHA256SUMS"
-curl -fsSL -o "${ISO_DIR}/SHA256SUMS.gpg" "${UBUNTU_BASE}/SHA256SUMS.gpg"
+curl -fsSL --connect-timeout 15 --max-time 60 -o "${ISO_DIR}/SHA256SUMS" "${UBUNTU_BASE}/SHA256SUMS"
+curl -fsSL --connect-timeout 15 --max-time 60 -o "${ISO_DIR}/SHA256SUMS.gpg" "${UBUNTU_BASE}/SHA256SUMS.gpg"
 
 if command -v gpg >/dev/null 2>&1; then
   GNUPGHOME="${WORK_DIR}/gnupg"
@@ -365,7 +400,7 @@ fi
 
 if [ -z "${ISO_PATH:-}" ] || [ ! -f "${ISO_PATH}" ]; then
   ISO_PATH="${ISO_DIR}/${ISO_NAME}"
-  curl -fL --retry 3 --retry-delay 5 -C - -o "${ISO_PATH}" "${UBUNTU_BASE}/${ISO_NAME}"
+  curl -fL --connect-timeout 15 --max-time 1800 --retry 3 --retry-delay 5 -C - -o "${ISO_PATH}" "${UBUNTU_BASE}/${ISO_NAME}"
 fi
 
 EXPECTED_SHA="$(awk -v f="*${ISO_NAME}" '$2 == f { print $1 }' "${ISO_DIR}/SHA256SUMS")"
@@ -591,14 +626,14 @@ Invoke and verify:
 ```bash
 set -euo pipefail
 KERNEL_APPEND="autoinstall ds=nocloud cloud-config-url=/dev/null console=tty1 console=ttyS0,115200n8 ---"
-VM_UUID="$(osascript "${WORK_DIR}/create_vm.applescript" \
+VM_UUID="$(run_with_timeout 60 osascript "${WORK_DIR}/create_vm.applescript" \
   "${VM_NAME}" "${VM_RAM_MIB}" "${VM_CPUS}" "65536" "${SSH_HOST_PORT}" \
   "${ISO_PATH}" "${SEED_ISO}" "${SHARED_DIR}" \
   "${BOOT_DIR}/vmlinuz" "${BOOT_DIR}/initrd" "${KERNEL_APPEND}")"
 
 test -n "${VM_UUID}"
-/Applications/UTM.app/Contents/MacOS/utmctl status "${VM_UUID}"
-osascript -e "tell application \"UTM\" to get {name, backend, status} of virtual machine id \"${VM_UUID}\""
+run_with_timeout 30 /Applications/UTM.app/Contents/MacOS/utmctl status "${VM_UUID}"
+run_with_timeout 30 osascript -e "tell application \"UTM\" to get {name, backend, status} of virtual machine id \"${VM_UUID}\""
 save_state "VM_CREATED" "vm_uuid=${VM_UUID}"
 ```
 
@@ -706,14 +741,14 @@ Invoke, verify detachment, boot from virtual disk, and **positively verify** bot
 
 ```bash
 set -euo pipefail
-osascript "${WORK_DIR}/detach_install_media.applescript" "${VM_UUID}"
+run_with_timeout 60 osascript "${WORK_DIR}/detach_install_media.applescript" "${VM_UUID}"
 
 # Verify exactly 1 drive remains and 0 additional QEMU args remain
-DETACH_CHECK="$(osascript -e "tell application \"UTM\" to set c to configuration of virtual machine id \"${VM_UUID}\"
+DETACH_CHECK="$(run_with_timeout 30 osascript -e "tell application \"UTM\" to set c to configuration of virtual machine id \"${VM_UUID}\"
 tell application \"UTM\" to return (count of drives of c) & \",\" & (count of qemu additional arguments of c)")"
 test "${DETACH_CHECK}" = "1,0"
 
-"${UTMCTL}" start "${VM_UUID}" --hide
+run_with_timeout 60 "${UTMCTL}" start "${VM_UUID}" --hide
 
 # Bounded wait (max 5 minutes) for SSH port on 127.0.0.1
 BOOT_OK=0
@@ -729,20 +764,20 @@ test "${BOOT_OK}" -eq 1
 # Validate qemu-guest-agent channel, root execution, output capture, and exit-code propagation
 QGA_UID=""
 for _ in $(seq 1 18); do
-  QGA_UID="$("${UTMCTL}" exec "${VM_UUID}" --cmd /usr/bin/id -u 2>/dev/null | tr -d '\r\n' || true)"
+  QGA_UID="$(run_with_timeout 20 "${UTMCTL}" exec "${VM_UUID}" --cmd /usr/bin/id -u 2>/dev/null | tr -d '\r\n' || true)"
   [ "${QGA_UID}" = "0" ] && break
   sleep 5
 done
 test "${QGA_UID}" = "0"
 
 set +e
-"${UTMCTL}" exec "${VM_UUID}" --cmd /bin/sh -c 'exit 42' >/dev/null 2>&1
+run_with_timeout 20 "${UTMCTL}" exec "${VM_UUID}" --cmd /bin/sh -c 'exit 42' >/dev/null 2>&1
 QGA_RC=$?
 set -e
 test "${QGA_RC}" -eq 42
 
 # Positive installation completion proof: verify unique Subiquity late-command marker
-MARKER="$("${UTMCTL}" exec "${VM_UUID}" --cmd /bin/cat /etc/ac-setup-install-id | tr -d '\r\n')"
+MARKER="$(run_with_timeout 20 "${UTMCTL}" exec "${VM_UUID}" --cmd /bin/cat /etc/ac-setup-install-id | tr -d '\r\n')"
 test "${MARKER}" = "${INSTALL_ID}"
 
 save_state "UBUNTU_INSTALLED"
@@ -759,31 +794,53 @@ save_state "UBUNTU_INSTALLED"
 - **Student approval required:** Only if `~/.ssh/known_hosts` already contains a different key for `[127.0.0.1]:${SSH_HOST_PORT}` or `~/.ssh/config` has an unrelated conflicting `Host ${SSH_ALIAS}`.
 - **Exact operations:**
 
-#### 7.1. Verify Guest SSH Host Key Out-of-Band via `utmctl exec`
+#### 7.1. Verify Guest SSH Host Key Out-of-Band & Ensure Functional `sudo` Password
 
 ```bash
 set -euo pipefail
 UTMCTL="/Applications/UTM.app/Contents/MacOS/utmctl"
 
-GUEST_HOST_PUBKEY="$("${UTMCTL}" exec "${VM_UUID}" --cmd /bin/cat /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $1, $2}')"
+GUEST_HOST_PUBKEY="$(run_with_timeout 30 "${UTMCTL}" exec "${VM_UUID}" --cmd /bin/cat /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $1, $2}')"
 test -n "${GUEST_HOST_PUBKEY}"
 
-# Cross-check with ssh-keyscan on 127.0.0.1:${SSH_HOST_PORT}
-SCANNED_KEY="$(ssh-keyscan -t ed25519 -p "${SSH_HOST_PORT}" 127.0.0.1 2>/dev/null | awk '{print $2, $3}')"
+# Cross-check with ssh-keyscan on 127.0.0.1:${SSH_HOST_PORT} (bounded 10s timeout)
+SCANNED_KEY="$(ssh-keyscan -T 10 -t ed25519 -p "${SSH_HOST_PORT}" 127.0.0.1 2>/dev/null | awk '{print $2, $3}')"
 test "${GUEST_HOST_PUBKEY}" = "${SCANNED_KEY}"
 
-# Preserve known_hosts: back up first, refuse silent replacement of an unrelated key
+# Preserve known_hosts: scope comparison STRICTLY to [127.0.0.1]:${SSH_HOST_PORT}
 KNOWN_HOSTS="${HOME}/.ssh/known_hosts"
 touch "${KNOWN_HOSTS}" && chmod 644 "${KNOWN_HOSTS}"
 cp "${KNOWN_HOSTS}" "${STATE_DIR}/known_hosts.bak.$(date +%Y%m%d%H%M%S)"
-if ssh-keygen -F "[127.0.0.1]:${SSH_HOST_PORT}" -f "${KNOWN_HOSTS}" >/dev/null 2>&1; then
-  if ! grep -Fq "${GUEST_HOST_PUBKEY}" "${KNOWN_HOSTS}"; then
+EXISTING_HOST_LINES="$(ssh-keygen -F "[127.0.0.1]:${SSH_HOST_PORT}" -f "${KNOWN_HOSTS}" 2>/dev/null || true)"
+if [ -n "${EXISTING_HOST_LINES}" ]; then
+  if ! printf '%s\n' "${EXISTING_HOST_LINES}" | grep -Fq -- "${GUEST_HOST_PUBKEY}"; then
     echo "CONFLICT: Existing known_hosts entry for [127.0.0.1]:${SSH_HOST_PORT} differs; require explicit student approval before replacing." >&2
     exit 1
   fi
 else
   printf '[127.0.0.1]:%s %s\n' "${SSH_HOST_PORT}" "${GUEST_HOST_PUBKEY}" >> "${KNOWN_HOSTS}"
 fi
+
+# Ensure the student account has an active password for functional sudo (zero NOPASSWD:ALL)
+PW_STATUS="$(run_with_timeout 30 "${UTMCTL}" exec "${VM_UUID}" --cmd /usr/bin/passwd -S "${GUEST_USER}" | awk '{print $2}')"
+if [ "${PW_STATUS}" != "P" ]; then
+  # Prompt directly on /dev/tty (never printed, logged, or visible to the AI) and pipe to Ubuntu's native chpasswd
+  (
+    stty -echo < /dev/tty
+    trap 'stty echo < /dev/tty' EXIT
+    printf 'Ubuntu jelszó beállítása (sudo használathoz): ' > /dev/tty
+    IFS= read -r pw1 < /dev/tty
+    printf '\nUbuntu jelszó újra: ' > /dev/tty
+    IFS= read -r pw2 < /dev/tty
+    printf '\n' > /dev/tty
+    test -n "${pw1}" && test "${pw1}" = "${pw2}"
+    printf '%s:%s\n' "${GUEST_USER}" "${pw1}" | run_with_timeout 30 "${UTMCTL}" exec "${VM_UUID}" --input --cmd /usr/sbin/chpasswd
+  )
+  PW_STATUS="$(run_with_timeout 30 "${UTMCTL}" exec "${VM_UUID}" --cmd /usr/bin/passwd -S "${GUEST_USER}" | awk '{print $2}')"
+fi
+test "${PW_STATUS}" = "P"
+# Confirm student is in the sudo group
+run_with_timeout 30 "${UTMCTL}" exec "${VM_UUID}" --cmd /usr/bin/id -nG "${GUEST_USER}" | tr ' ' '\n' | grep -qx 'sudo'
 ```
 
 #### 7.2. Idempotently Prepend Scoped Block in `~/.ssh/config` (First-Match Precedence & Conflict Check)
@@ -828,23 +885,31 @@ chmod 600 "${TMP_CFG}"
 mv -f "${TMP_CFG}" "${SSH_CONFIG}"
 ```
 
-#### 7.3. Verify Effective Config, Strict Localhost-Only Binding, and Noninteractive Login
+#### 7.3. Verify Effective Config, Strict Loopback-Only Binding, and Noninteractive Login
 
 ```bash
 set -euo pipefail
 ssh -G "${SSH_ALIAS}" | grep -E '^(hostname|port|user|identityfile|identitiesonly|stricthostkeychecking) '
 
-# Verify listener exists on 127.0.0.1 AND NO wildcard/all-interface listener exists on this port
-LISTENERS="$(lsof -nP -iTCP:"${SSH_HOST_PORT}" -sTCP:LISTEN)"
-printf '%s\n' "${LISTENERS}" | grep -q "127\.0\.0\.1:${SSH_HOST_PORT}"
-if printf '%s\n' "${LISTENERS}" | grep -Eq "(\*|0\.0\.0\.0|\[::\]):${SSH_HOST_PORT}"; then
-  echo "ERROR: Port ${SSH_HOST_PORT} is exposed on a non-localhost interface!" >&2
-  exit 1
-fi
+# Verify at least one 127.0.0.1:<port> listener AND reject ANY non-127.0.0.1 listener (wildcard, LAN, VPN, IPv6)
+LISTEN_ADDRS="$(run_with_timeout 15 lsof -nP -iTCP:"${SSH_HOST_PORT}" -sTCP:LISTEN | awk 'NR>1 {print $9}')"
+test -n "${LISTEN_ADDRS}"
+FOUND_LOOPBACK=0
+while IFS= read -r addr; do
+  [ -z "${addr}" ] && continue
+  if [ "${addr}" = "127.0.0.1:${SSH_HOST_PORT}" ]; then
+    FOUND_LOOPBACK=1
+  else
+    echo "ERROR: Unexpected non-loopback listener on port ${SSH_HOST_PORT}: ${addr}" >&2
+    exit 1
+  fi
+done <<< "${LISTEN_ADDRS}"
+test "${FOUND_LOOPBACK}" -eq 1
 
-ssh -o BatchMode=yes -o ConnectTimeout=10 "${SSH_ALIAS}" true
-test "$(ssh -o BatchMode=yes -o ConnectTimeout=10 "${SSH_ALIAS}" 'id -un')" = "${GUEST_USER}"
-test "$(ssh -o BatchMode=yes -o ConnectTimeout=10 "${SSH_ALIAS}" 'uname -m')" = "x86_64"
+SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3"
+run_with_timeout 20 ssh ${SSH_OPTS} "${SSH_ALIAS}" true
+test "$(run_with_timeout 20 ssh ${SSH_OPTS} "${SSH_ALIAS}" 'id -un')" = "${GUEST_USER}"
+test "$(run_with_timeout 20 ssh ${SSH_OPTS} "${SSH_ALIAS}" 'uname -m')" = "x86_64"
 save_state "SSH_VERIFIED"
 ```
 
@@ -1039,26 +1104,23 @@ set -euo pipefail
 UTMCTL="/Applications/UTM.app/Contents/MacOS/utmctl"
 
 # Capture kernel boot_id before reboot
-BOOT_ID_BEFORE="$(ssh -o BatchMode=yes "${SSH_ALIAS}" 'cat /proc/sys/kernel/random/boot_id')"
+SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
+BOOT_ID_BEFORE="$(run_with_timeout 20 ssh ${SSH_OPTS} "${SSH_ALIAS}" 'cat /proc/sys/kernel/random/boot_id')"
 test -n "${BOOT_ID_BEFORE}"
 
 # Trigger clean reboot inside guest
-"${UTMCTL}" exec "${VM_UUID}" --cmd /sbin/reboot || true
+run_with_timeout 30 "${UTMCTL}" exec "${VM_UUID}" --cmd /sbin/reboot || true
 
-# Wait for SSH to drop and return (max 5 minutes)
-sleep 12
-REBOOT_SSH_OK=0
+# Poll directly until a DIFFERENT kernel boot_id is observed (eliminates pre-shutdown SSH race)
+BOOT_ID_AFTER=""
 for _ in $(seq 1 60); do
-  if ssh -o BatchMode=yes -o ConnectTimeout=5 "${SSH_ALIAS}" true 2>/dev/null; then
-    REBOOT_SSH_OK=1
+  CANDIDATE_ID="$(run_with_timeout 15 ssh ${SSH_OPTS} "${SSH_ALIAS}" 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)"
+  if [ -n "${CANDIDATE_ID}" ] && [ "${CANDIDATE_ID}" != "${BOOT_ID_BEFORE}" ]; then
+    BOOT_ID_AFTER="${CANDIDATE_ID}"
     break
   fi
   sleep 5
 done
-test "${REBOOT_SSH_OK}" -eq 1
-
-# Prove a real reboot actually occurred
-BOOT_ID_AFTER="$(ssh -o BatchMode=yes "${SSH_ALIAS}" 'cat /proc/sys/kernel/random/boot_id')"
 test -n "${BOOT_ID_AFTER}"
 test "${BOOT_ID_BEFORE}" != "${BOOT_ID_AFTER}"
 
