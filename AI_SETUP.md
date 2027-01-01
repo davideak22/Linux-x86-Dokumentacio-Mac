@@ -1,7 +1,7 @@
 # AI-Assisted Automated Setup Manual: x86_64 Ubuntu Server on Apple Silicon Mac (UTM)
 
-> **Audience:** Local terminal-capable AI coding agents (e.g., Codex CLI, Claude Code, Gemini CLI, or equivalent local agents with shell access) running on a student's Apple Silicon Mac.  
-> **Student Communication Language:** **Hungarian (`hu`) by default**, unless the student explicitly asks for another language. Keep explanations clear, beginner-friendly, and concise so the student understands what is being installed without needing to know UTM, QEMU, Subiquity, SSH, or 9p internals.  
+> **Audience:** Local terminal-capable AI coding agents (e.g., Codex CLI, Claude Code, Gemini CLI, or any local shell-capable agent) running on a student's Apple Silicon Mac.  
+> **Student Communication Language:** **Hungarian (`hu`) by default**, unless the student explicitly asks for another language. Explain significant steps briefly so the student understands what is being installed without needing to know UTM, QEMU, Subiquity, SSH, or 9p internals.  
 > **Course Context:** *Számítási rendszerek architektúrája* (Computer Systems Architecture), Babeș–Bolyai University — emulated `x86_64` (`amd64`) Ubuntu Server environment on Apple Silicon (`arm64`) macOS using UTM's QEMU backend.
 
 ---
@@ -10,53 +10,35 @@
 
 ### 1.1. Goal
 
-Provision, configure, and end-to-end verify a working, reboot-persistent `x86_64` Ubuntu Server 24.04 LTS virtual machine in UTM on an Apple Silicon Mac, with:
+Provision, configure, and verify a reboot-persistent `x86_64` Ubuntu Server 24.04 LTS virtual machine in UTM on an Apple Silicon Mac, with:
 
-- Localhost-only (`127.0.0.1`) SSH access configured with an SSH alias (`ac-server` by default).
-- A student-selected macOS folder shared via UTM VirtFS/9p and mounted inside Ubuntu at **`/mnt/utm`** with verified normal-user read/write access (using `bindfs` fallback if UID/GID mismatch prevents normal-user writes).
+- Localhost-only (`127.0.0.1`) SSH access configured under an SSH alias (`ac-server` by default) using SSH public-key authentication.
+- A student-selected macOS folder shared via UTM VirtFS/9p and mounted inside Ubuntu at **`/mnt/utm`** with verified normal-user read/write access (using a `bindfs` fallback if UID/GID mismatch blocks normal-user writes).
 - Verified `x86_64` assembly development toolchain (`nasm`, `gcc`, `libc6-dev`, `binutils`).
-- Optional VS Code Remote-SSH setup if approved by the student.
-- Clear distinction between **Base Linux development environment ready** and **Complete course-specific toolchain ready** (when course-restricted files such as `libio.a`, `io.inc`, `nlink`, and `actest` are supplied by the student).
+- Optional VS Code Remote-SSH integration if approved by the student.
+- Clear distinction between **Base Linux development environment ready** and **Complete course-specific toolchain ready** (when university-restricted files `libio.a`, `io.inc`, `nlink`, and `actest` are supplied by the student).
 
 ### 1.2. Strict Terminal-Only Policy
 
 All operations **MUST** use terminal commands or supported programmatic interfaces.
 
-**Permitted mechanisms:**
-- POSIX/zsh/bash shell commands (accounting for BSD vs. GNU differences on macOS).
-- `osascript` using UTM's documented AppleScript dictionary (`UTM.sdef`).
-- UTM's `utmctl` CLI (`/Applications/UTM.app/Contents/MacOS/utmctl`).
-- Supported QEMU configuration properties exposed by UTM.
-- Ubuntu Subiquity Autoinstall and cloud-init `NoCloud` data sources.
-- OpenSSH (`ssh`, `ssh-keygen`, `ssh-keyscan`, `scp`) and `qemu-guest-agent` via `utmctl exec`.
-- Supported package managers (`apt`, Homebrew if already present or approved).
-- Supported application CLIs (`code`, `hdiutil`, `codesign`, `spctl`).
-- Temporary locally generated scripts stored in a unique temp directory.
+**Permitted:** POSIX/zsh/bash shell commands (BSD-safe on macOS), `osascript` using UTM's `UTM.sdef` AppleScript dictionary, `utmctl`, supported QEMU configuration via UTM, Ubuntu Subiquity Autoinstall + cloud-init `NoCloud`, OpenSSH, `qemu-guest-agent` via `utmctl exec`, supported package managers (`apt`, Homebrew if present/approved), supported application CLIs (`code`, `hdiutil`, `codesign`, `spctl`), and temporary locally generated scripts.
 
-**Strictly prohibited:**
-- Screenshot-driven computer interaction or visual computer-use agents.
-- Simulated mouse clicks (`input mouse click` or Accessibility/CGEvent clicks).
-- GUI scripting through `System Events`.
-- Accessibility-based GUI manipulation.
-- Simulated keyboard navigation through Ubuntu installer screens (`input keystroke` / `input scan code` to step through Subiquity menus).
-- Browser-based computer-control automation.
-- Bypassing macOS Gatekeeper, TCC/Automation permissions, or administrator authorization prompts.
+**Prohibited:** Screenshot-driven computer use, simulated mouse clicks (`input mouse click` / Accessibility), GUI scripting via `System Events`, simulated keyboard navigation through installer screens (`input keystroke` / `input scan code`), browser-based UI automation, or bypassing macOS Gatekeeper / TCC / Automation / `sudo` prompts.
 
-**Stop-and-explain rule:**
-- macOS security dialogs (Gatekeeper, Automation consent for Terminal -> UTM, Files & Folders access, `sudo` password) may require the student's manual approval. Explain the prompt in Hungarian and wait for the student to approve it.
-- If an essential step cannot be performed through a verified programmatic interface on the student's macOS/UTM version, **stop at that step**, explain the exact minimal manual action needed in Hungarian, wait for confirmation, and then re-verify programmatically. Never silently substitute GUI automation.
+**Stop-and-explain rule:** If macOS displays a security or Automation dialog, explain it in Hungarian and wait for the student to approve it. If an essential step cannot be performed programmatically on the student's macOS/UTM version, stop at that step, explain the minimum manual action, wait for confirmation, and re-verify programmatically.
 
 ### 1.3. Safety and Privacy Guardrails
 
-- **Never** read private SSH keys (`~/.ssh/id_*` without `.pub`), unrelated personal files, browser profiles, keychains, or credentials.
+- **Never** read private SSH keys (`~/.ssh/id_*` without `.pub`), unrelated personal files, keychains, or credentials.
 - **Never** ask the student to paste passwords or private keys into the AI conversation.
-- **Never** modify or delete unrelated existing UTM VMs. Always identify the target VM by its **UUID**.
-- **Never** overwrite existing student coursework, existing SSH private keys, or unrelated `~/.ssh/config` blocks.
-- **Never** share the student's entire home directory (`~`), filesystem root (`/`), or unrelated personal folders by default.
-- **Never** use `chmod 777`, recursive `chown`, or broad permission changes over existing student files.
-- **Never** fabricate, substitute, or download unknown executables for restricted university tools (`libio.a`, `io.inc`, `nlink`, `actest`).
-- **Never** solve laboratory assignments or generate coursework during setup.
-- **Never** claim the environment is ready if any mandatory acceptance criterion fails.
+- **Never** grant permanent passwordless root (`NOPASSWD:ALL`) to the student account. Use `utmctl exec` (via `qemu-guest-agent`) for root-level provisioning during setup.
+- **Never** modify or delete unrelated existing UTM VMs; always address the managed VM by its **UUID**.
+- **Never** overwrite existing student coursework, existing SSH private keys, or unrelated `~/.ssh/config` entries.
+- **Never** share `~`, `/`, `/Users`, `/Applications`, or `/System` by default.
+- **Never** use `chmod 777` or `chown -R` over student files.
+- **Never** fabricate or download unknown binaries for `libio.a`, `io.inc`, `nlink`, or `actest`, and never solve laboratory assignments.
+- **Never** declare the environment ready if any mandatory acceptance criterion fails.
 
 ---
 
@@ -67,33 +49,33 @@ All operations **MUST** use terminal commands or supported programmatic interfac
 | Component | Official Source | Compatibility / Version Basis |
 | --- | --- | --- |
 | UTM Documentation & Scripting | https://docs.getutm.app/ and https://docs.getutm.app/scripting/scripting/ | UTM 4.5+ (locally inspected: UTM 4.7.5, build 118) |
-| UTM Upstream Source & Releases | https://github.com/utmapp/UTM and https://github.com/utmapp/UTM/releases | `UTM.sdef` bundled at `/Applications/UTM.app/Contents/Resources/UTM.sdef` |
-| Ubuntu Server 24.04 LTS Releases | https://releases.ubuntu.com/24.04/ and https://ubuntu.com/download/server | Pinned release: `ubuntu-24.04.5-live-server-amd64.iso` (verified in live `SHA256SUMS`) |
-| Subiquity Autoinstall Reference | https://canonical-subiquity.readthedocs-hosted.com/ | Autoinstall schema `version: 1`, `shutdown: poweroff`, `user-data` / `identity`, `storage` |
+| UTM Upstream Source & Releases | https://github.com/utmapp/UTM (`Scripting/UTMScriptingConfigImpl.swift`, `Configuration/UTMQemuConfiguration+Arguments.swift`, `utmctl/UTMCtl.swift`) | `UTM.sdef` bundled at `/Applications/UTM.app/Contents/Resources/UTM.sdef` |
+| Ubuntu Server 24.04 LTS Releases | https://releases.ubuntu.com/24.04/ and https://ubuntu.com/download/server | Pinned: `ubuntu-24.04.5-live-server-amd64.iso` |
+| Subiquity Autoinstall Reference | https://canonical-subiquity.readthedocs-hosted.com/ | Autoinstall `version: 1`, `identity`, `ssh`, `storage`, `shutdown: poweroff` |
 | cloud-init NoCloud Datasource | https://cloudinit.readthedocs.io/ | `CIDATA` volume label with `user-data` and `meta-data` |
-| QEMU Documentation | https://www.qemu.org/docs/ | `qemu-system-x86_64`, `q35` machine, `virtio-9p-pci`, `-kernel`/`-initrd`/`-append` |
+| QEMU Documentation | https://www.qemu.org/docs/ | `qemu-system-x86_64`, `q35`, `virtio-9p-pci`, `-kernel`/`-initrd`/`-append` |
 | `bindfs` Documentation | https://bindfs.org/ | `fuse.bindfs` with `map=`, `allow_other`, `x-systemd.requires-mounts-for=` |
 | VS Code Remote - SSH | https://code.visualstudio.com/docs/remote/ssh | `code --install-extension ms-vscode-remote.remote-ssh`, `code --folder-uri` |
-| OpenSSH & Apple macOS CLI | https://man.openbsd.org/ssh_config and Apple `man hdiutil`, `man codesign`, `man spctl`, `man osascript` | Native macOS BSD tools (`shasum -a 256`, `hdiutil makehybrid`, `lsof`, `nc`) |
+| OpenSSH & macOS CLI | https://man.openbsd.org/ssh_config, `man hdiutil`, `man codesign`, `man spctl`, `man osascript` | Native macOS BSD tools (`shasum -a 256`, `hdiutil makehybrid`, `ruby -ryaml`, `lsof`, `nc`) |
 
-### 2.2. Verification Status Matrix (Documented vs. Locally Verified vs. Untested End-to-End)
+### 2.2. Verification Matrix (Verified vs. Syntax-Only vs. Runtime-Untested)
 
-| Mechanism | Status | Notes |
+| Mechanism | Status | Evidence / Caveat |
 | --- | --- | --- |
-| UTM `UTM.sdef` properties (`make new virtual machine`, `qemu configuration`, `port forwards`, `directory share mode:VirtFS`, `serial ports`, `qemu additional arguments`, `update registry`) | **Locally verified** (UTM 4.7.5 build 118) | Inspected directly from `/Applications/UTM.app/Contents/Resources/UTM.sdef`. Note: `sdef /Applications/UTM.app` fails when only Command Line Tools (not full Xcode) are installed; read `UTM.sdef` directly from the app bundle instead. |
-| `utmctl` subcommands (`list`, `status`, `start`, `stop --request/--force`, `attach`, `exec`, `delete`) | **Locally verified** (UTM 4.7.5 build 118) | Verified via `/Applications/UTM.app/Contents/MacOS/utmctl --help`. |
-| UTM signature verification (`codesign --verify --deep --strict`, `spctl --assess --type execute`) | **Locally verified** on macOS | Confirmed `Notarized Developer ID` output on `/Applications/UTM.app`. |
-| Ubuntu 24.04.5 LTS `SHA256SUMS` & GPG key `D94AA3F0EFE21092` | **Live-verified** (`releases.ubuntu.com/24.04/SHA256SUMS`) | `ubuntu-24.04.5-live-server-amd64.iso` SHA-256: `97f3d7ffb032c3eb3b23d2c8be9cc76e60c2c1f2c0146ba5ba9fe01cafae0fd8`. |
-| macOS LibreSSL 3.3.6 lacking `openssl passwd -6` and Python 3.13+ lacking `crypt` | **Locally verified** on macOS | Do **not** rely on `/usr/bin/openssl passwd -6` or `python3 -c 'import crypt'`. Use SSH public-key auth with `user-data` (recommended) or Homebrew OpenSSL 3 / `mkpasswd`. |
-| AppleScript VM creation + `update registry` + `qemu additional arguments` (`-kernel`/`-initrd`/`-append` with `file urls`) | **Documented in `UTM.sdef`, requires real-machine test** | Syntax verified with `osacompile` against UTM 4.7.5; end-to-end sandboxed `file urls` behavior for `-kernel`/`-initrd` across UTM versions must be verified during execution, with documented fallback (HTTP `nocloud-net` or `xorriso` ISO repack). |
-| Subiquity Autoinstall unattended boot via direct kernel boot + `CIDATA` ISO + `shutdown: poweroff` | **Documented upstream, requires real-machine test** | YAML structure validated offline; live `casper` CD-ROM detection vs. `url=http://10.0.2.2:...` fallback should be monitored via PTTY serial console. |
-| 9p mount + `bindfs` fallback + reboot persistence inside Ubuntu guest | **Documented upstream, requires real-machine test** | Standard Linux 9p + `fuse.bindfs` + `x-systemd.requires-mounts-for=` pattern; verify live inside guest. |
+| UTM `UTM.sdef` properties, `UTMScriptingConfigImpl.swift`, `UTMQemuConfiguration+Arguments.swift`, `UTMCtl.swift` | **Verified locally & upstream** | Inspected UTM 4.7.5 `UTM.sdef` + upstream Swift source. Confirmed `parsedUserArguments` splits unquoted whitespace (so multi-word `-append` and paths **must** be double-quoted inside `argument string`) and `utmctl exec` accepts `--input --cmd <bin> <args...>`. |
+| `sdef /Applications/UTM.app` failing without full Xcode | **Verified locally** | macOS Command Line Tools lacks full `sdef`; always read `/Applications/UTM.app/Contents/Resources/UTM.sdef` directly. |
+| UTM signature verification (`codesign`, `spctl`) | **Verified locally** | Confirmed `Notarized Developer ID` on `/Applications/UTM.app`. |
+| Ubuntu 24.04.5 LTS `SHA256SUMS` & GPG key `D94AA3F0EFE21092` | **Live-verified** | `ubuntu-24.04.5-live-server-amd64.iso` SHA-256: `97f3d7ffb032c3eb3b23d2c8be9cc76e60c2c1f2c0146ba5ba9fe01cafae0fd8`. |
+| Pure-Python 3 stdlib SHA-512-crypt (`$6$`) hash generator | **Verified locally** | Exact byte-for-byte match against Ulrich Drepper's official glibc SHA-512-crypt test vectors (works without `/usr/bin/openssl passwd -6` or removed Python `crypt`). |
+| AppleScript & Bash & YAML syntax (`osacompile`, `bash -n`, `ruby -ryaml`) | **Syntax-validated** | Compiles cleanly against UTM 4.7.5; not yet executed end-to-end on a live VM. |
+| Live QEMU direct-kernel boot (`uefi:true` + `file urls` + `casper` CD-ROM + `CIDATA`) | **Runtime-untested** | Documented in UTM Swift source and Ubuntu Subiquity; must be verified in a controlled real-machine test. |
+| Live Subiquity Autoinstall → `shutdown: poweroff` → disk boot → `utmctl exec` → 9p/`bindfs` reboot persistence | **Runtime-untested** | Requires controlled real-machine testing on Apple Silicon. |
 
 ---
 
-## 3. State Machine Overview and Persistence
+## 3. State Machine Overview and Persistent State
 
-The installation **MUST** proceed strictly through these 11 stages in order. Do **not** advance to the next stage until the current stage's verification commands pass.
+Execute the 11 stages strictly in order. Do **not** advance until the current stage's verification commands pass.
 
 ```
 DISCOVERY -> USER_INPUT -> PLAN_APPROVED -> HOST_PREPARED -> VM_CREATED
@@ -101,45 +83,68 @@ DISCOVERY -> USER_INPUT -> PLAN_APPROVED -> HOST_PREPARED -> VM_CREATED
   -> TOOLCHAIN_VERIFIED -> REBOOT_VERIFIED -> COMPLETE
 ```
 
-### 3.1. Persistent State File (Resumable & Idempotent)
+### 3.1. Persistent State Helper (Executable, Atomic, Non-Sensitive)
 
-Store non-sensitive installation state in:
+State lives at `${HOME}/.local/state/ac-linux-setup/state.json` (created only **after** `PLAN_APPROVED`; never store passwords or private keys). Source this helper once `PLAN_APPROVED` passes and call `save_state` at the end of every mutating stage:
 
 ```bash
 STATE_DIR="${HOME}/.local/state/ac-linux-setup"
 STATE_FILE="${STATE_DIR}/state.json"
 LOG_DIR="${STATE_DIR}/logs"
+
+save_state() {
+  local stage="$1"
+  mkdir -p "${STATE_DIR}" "${LOG_DIR}"
+  chmod 700 "${STATE_DIR}"
+  local tmp_state="${STATE_FILE}.tmp.$$"
+  /usr/bin/ruby -rjson -e '
+    path = ARGV[0]
+    data = File.exist?(path) ? (JSON.parse(File.read(path)) rescue {}) : {}
+    data["current_stage"] = ARGV[1]
+    data["updated_at"] = Time.now.utc.iso8601
+    ARGV[2..].each do |kv|
+      k, v = kv.split("=", 2)
+      data[k] = v if k && !k.empty?
+    end
+    File.write(ARGV[0] + ".tmp." + $$.to_s, JSON.pretty_generate(data) + "\n")
+  ' "${STATE_FILE}" "${stage}" "${@:2}" 2>/dev/null || {
+    # Fallback using python3 if ruby is unavailable
+    python3 - "${STATE_FILE}" "${stage}" "${@:2}" <<'PY'
+import json, os, sys, datetime
+path, stage, pairs = sys.argv[1], sys.argv[2], sys.argv[3:]
+data = {}
+if os.path.exists(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+data["current_stage"] = stage
+data["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+for kv in pairs:
+    if "=" in kv:
+        k, v = kv.split("=", 1)
+        data[k] = v
+tmp = f"{path}.tmp.{os.getpid()}"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+PY
+  }
+  # Atomically move whichever temp file was written
+  for f in "${STATE_FILE}.tmp."*; do
+    [ -f "$f" ] && chmod 600 "$f" && mv -f "$f" "${STATE_FILE}" && break
+  done
+}
 ```
 
-Create `STATE_DIR` and `LOG_DIR` with `chmod 700` only **after** `PLAN_APPROVED` (never write to the host during read-only `DISCOVERY`). Never store passwords or private keys in `state.json` or logs.
+### 3.2. Re-Run, Idempotency, and Rollback Policy
 
-Record in `state.json`:
-- `current_stage` (one of the 11 stage names)
-- `vm_name`, `vm_uuid`
-- `ubuntu_release`, `iso_path`
-- `shared_dir_host`, `mount_point_guest` (`/mnt/utm`), `mount_mode` (`9p-direct` or `9p-bindfs`)
-- `guest_user`, `guest_hostname`
-- `ssh_alias`, `ssh_host_port`, `ssh_key_path` (path only, never key contents)
-- `vscode_requested` (`true`/`false`)
-- `created_artifacts` (list of temporary paths created by this run, for safe cleanup/rollback)
-- `host_changes` (e.g., whether UTM was installed by this run, whether `~/.ssh/config` was edited, backup file paths)
-
-### 3.2. Re-Run & Idempotency Policy
-
-If `STATE_FILE` exists, or an existing UTM VM named `AC-Linux-Server` (or matching `ac-server` SSH alias) is found during `DISCOVERY`:
-1. Inspect its actual live state (`utmctl status`, SSH connectivity, `/mnt/utm` mount, toolchain).
-2. Report the findings in Hungarian and offer the student three clear options:
-   - **Verify / Repair** the existing installation (resume from the first failing stage).
-   - **Reuse** the existing VM and only configure missing pieces (e.g., `/mnt/utm`, SSH, VS Code).
-   - **Create a separate VM** with a different name and port (never delete or overwrite the existing VM automatically).
-
-### 3.3. Rollback Policy
-
-If a stage fails unrecoverably and the student requests rollback:
-- Reverse **only** changes recorded in `host_changes` / `created_artifacts` from the current run.
-- Restore `~/.ssh/config` and `~/.ssh/known_hosts` from their timestamped backups if modified by this run.
-- **Never** delete a failed VM automatically without explicit student approval.
-- **Never** delete pre-existing student files, shared folder contents, or pre-existing SSH keys.
+If `${STATE_FILE}` exists, or an existing UTM VM named `AC-Linux-Server` (or `Host ac-server` in `~/.ssh/config`) is detected during `DISCOVERY`:
+1. Inspect live state (`utmctl status`, SSH test, `/mnt/utm` mount, toolchain).
+2. Present findings in Hungarian and offer: **(a) Verify/Repair** (resume from first failing stage), **(b) Reuse** existing VM, or **(c) Create a separate VM** with a distinct name and port.
+3. **Never** create duplicate VMs, reinstall over an existing VM, or delete a failed VM without explicit student approval.
+4. On student-requested rollback, reverse **only** host changes recorded in `${STATE_FILE}` (e.g., restore timestamped `~/.ssh/config` / `~/.ssh/known_hosts` backups) and remove only temporary files in `${WORK_DIR}`. Never delete pre-existing student files or SSH keys.
 
 ---
 
@@ -149,12 +154,11 @@ If a stage fails unrecoverably and the student requests rollback:
 
 ### Stage 1: `DISCOVERY` (Mandatory Read-Only Preflight)
 
-- **Preconditions:** The AI has cloned or downloaded this documentation repository into a unique temporary directory (e.g. `mktemp -d "${TMPDIR:-/tmp}/ac-docs.XXXXXX"`) and read both `AI_SETUP.md` and `README.md` completely.
-- **Student approval required:** No (strictly read-only inspection).
-- **Exact operations:** Run read-only native macOS commands. Do **not** install tools, create files in `$HOME`, or read private keys.
+- **Preconditions:** The AI has cloned/downloaded this repository into a unique temp directory (`mktemp -d "${TMPDIR:-/tmp}/ac-docs.XXXXXX"`) and read both `AI_SETUP.md` and `README.md`.
+- **Student approval required:** No (strictly read-only).
+- **Exact operations:**
 
 ```bash
-# 1. Host hardware, OS, user, disk, RAM
 echo "=== SYSTEM ==="
 uname -m
 sw_vers
@@ -165,32 +169,24 @@ df -h "$HOME"
 id -un
 printf 'HOME=%s\n' "$HOME"
 
-# 2. Existing UTM installation, version, utmctl, and scripting dictionary
 echo "=== UTM ==="
 if [ -d "/Applications/UTM.app" ]; then
   defaults read /Applications/UTM.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || true
   defaults read /Applications/UTM.app/Contents/Info.plist CFBundleVersion 2>/dev/null || true
   [ -x "/Applications/UTM.app/Contents/MacOS/utmctl" ] && echo "utmctl=present"
   [ -f "/Applications/UTM.app/Contents/Resources/UTM.sdef" ] && echo "utm_sdef=present"
-  # Check key AppleScript capabilities without requiring full Xcode sdef
   grep -E 'name="(update registry|qemu additional arguments|port forwards|directory share mode)"' \
     /Applications/UTM.app/Contents/Resources/UTM.sdef 2>/dev/null || true
+  /Applications/UTM.app/Contents/MacOS/utmctl list 2>&1 || true
 else
   echo "utm=not_installed"
 fi
 
-# 3. Existing UTM VMs (only if UTM is installed; may trigger Automation prompt if UTM is not running)
-if [ -x "/Applications/UTM.app/Contents/MacOS/utmctl" ]; then
-  /Applications/UTM.app/Contents/MacOS/utmctl list 2>&1 || true
-fi
-
-# 4. Existing Ubuntu ISO downloads
 echo "=== ISOS ==="
 find "$HOME/Downloads" "$HOME/Documents" -maxdepth 2 -iname "*ubuntu*24.04*amd64*.iso" 2>/dev/null || true
 
-# 5. Available package managers and CLI tools (do NOT assume Homebrew, Git, Python, or GNU tools)
 echo "=== TOOLS ==="
-for tool in curl shasum hdiutil osascript osacompile ssh ssh-keygen ssh-keyscan lsof nc plutil python3 git brew gpg xorriso code; do
+for tool in curl shasum hdiutil osascript osacompile ssh ssh-keygen ssh-keyscan lsof nc ruby python3 git brew gpg code; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf '%s=%s\n' "$tool" "$(command -v "$tool")"
   else
@@ -199,14 +195,10 @@ for tool in curl shasum hdiutil osascript osacompile ssh ssh-keygen ssh-keyscan 
 done
 [ -x "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" ] && echo "vscode_app_cli=present"
 
-# 6. Existing SSH config aliases and PUBLIC keys only (NEVER read private keys!)
-echo "=== SSH ==="
+echo "=== SSH (PUBLIC KEYS & ALIASES ONLY) ==="
 ls -la "$HOME/.ssh"/*.pub 2>/dev/null || echo "no_public_keys"
-if [ -f "$HOME/.ssh/config" ]; then
-  grep -iE '^[[:space:]]*Host[[:space:]]+' "$HOME/.ssh/config" 2>/dev/null || true
-fi
+[ -f "$HOME/.ssh/config" ] && grep -iE '^[[:space:]]*Host[[:space:]]+' "$HOME/.ssh/config" 2>/dev/null || true
 
-# 7. Check candidate localhost TCP ports (2222..2230)
 echo "=== PORTS ==="
 for p in 2222 2223 2224 2225; do
   if lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; then
@@ -216,130 +208,117 @@ for p in 2222 2223 2224 2225; do
   fi
 done
 
-# 8. Existing course directories & previous setup state
 echo "=== COURSE DIRS & STATE ==="
 for d in "$HOME/Documents/AC-Labor" "$HOME/Documents/Ubuntu-server"; do
   [ -d "$d" ] && printf 'dir_exists=%s\n' "$d"
 done
-[ -f "$HOME/.local/state/ac-linux-setup/state.json" ] && echo "previous_state=present"
+[ -f "$HOME/.local/state/ac-linux-setup/state.json" ] && cat "$HOME/.local/state/ac-linux-setup/state.json" || echo "previous_state=none"
 ```
 
-- **Expected outputs:** Complete inventory of host architecture (`arm64`), macOS version, RAM (bytes), free disk space, UTM version and scripting capabilities, existing VMs, existing ISOs, CLI tools, public SSH keys, SSH host aliases, free localhost port, VS Code presence, and any prior installation state.
-- **Verification commands:** Confirm `uname -m` is `arm64` (if `x86_64`, inform the student that x86_64 emulation is unnecessary on Intel Macs and ask how to proceed) and free disk space on `$HOME` is at least 20 GiB (recommended: 30+ GiB).
-- **Success criteria:** All 16 preflight items determined without modifying the host system.
-- **Failure conditions:**
-  - Host has < 15 GiB free disk space (cannot safely download ~3 GiB ISO + create growing Ubuntu disk).
-  - No internet access and no local Ubuntu 24.04 amd64 ISO / UTM installer.
-- **Recovery instructions:** Inform the student in Hungarian about disk space or network prerequisites and pause until resolved.
-
-#### Resource Auto-Sizing Rules (computed from `DISCOVERY`)
-
-| Host RAM (`hw.memsize`) | Recommended VM RAM | Recommended CPU Cores | Virtual Disk (Dynamic qcow2) |
-| --- | --- | --- | --- |
-| 8 GiB | `3072` MiB (3 GiB) | `min(4, hw.ncpu / 2)` (at least 2) | `65536` MiB (64 GiB) |
-| 16 GiB | `4096` MiB (4 GiB) | `4` | `65536` MiB (64 GiB) |
-| 24 GiB+ | `4096`–`6144` MiB | `4` | `65536` MiB (64 GiB) |
+- **Resource Auto-Sizing:**
+  - Host RAM 8 GiB → VM RAM `3072` MiB, CPU `min(4, hw.ncpu / 2)` (at least 2), Disk `65536` MiB (64 GiB dynamic qcow2).
+  - Host RAM 16 GiB → VM RAM `4096` MiB, CPU `4`, Disk `65536` MiB.
+  - Host RAM 24 GiB+ → VM RAM `4096`–`6144` MiB, CPU `4`, Disk `65536` MiB.
+- **Verification & Success criteria:** `uname -m` is `arm64`, free disk on `$HOME` ≥ 20 GiB, all preflight items recorded without modifying host files.
+- **Failure / Recovery:** If `arm64` is false (Intel Mac) or disk < 15 GiB, explain in Hungarian and stop before proceeding.
 
 ---
 
 ### Stage 2: `USER_INPUT` (Mandatory Student Questionnaire)
 
-- **Preconditions:** `DISCOVERY` succeeded.
-- **Student approval required:** Yes (student provides answers or accepts recommended defaults).
-- **Exact operations:** Ask the student **all** required questions **in a single grouped Hungarian message**, offering a one-reply beginner option ("Válaszolj egyszerűen: **alapértelmezett** / **OK**, ha az ajánlott értékeket elfogadod").
+- **Preconditions:** `DISCOVERY` passed.
+- **Student approval required:** Yes.
+- **Exact operations:** Ask all required questions in **one grouped Hungarian message** with a beginner one-word option (*"Válaszolj egyszerűen: **alapértelmezett** / **OK**, ha az ajánlott értékeket elfogadod"*):
+  1. **Megosztott macOS mappa:** Default `~/Documents/AC-Labor` (or existing `~/Documents/Ubuntu-server` if found). Refuse `~`, `/`, `/Users`, `/Applications`, `/System`.
+  2. **Ubuntu felhasználónév:** Lowercase POSIX name (`^[a-z_][a-z0-9_-]{0,31}$`), e.g. sanitized `id -un`.
+  3. **VM név:** Default `AC-Linux-Server` (if taken, offer repair/reuse or `AC-Linux-Server-2`).
+  4. **Memória, CPU, lemezméret:** Present auto-sized defaults.
+  5. **VS Code Remote - SSH integráció:** Default `Igen` if VS Code is installed, `Nem` otherwise.
+  6. **Tantárgyi eszközök (`libio.a`, `io.inc`, `nlink`, `actest`):** Note they are not in this repository; ask if the student already has authorized local copies and their path.
+  7. **SSH kulcs:** Dedicated `~/.ssh/id_ed25519_ac_server` (recommended) or approved existing `.pub` key.
 
-Collect:
-1. **Megosztott macOS mappa (Shared directory):** Default `~/Documents/AC-Labor` (or existing `~/Documents/Ubuntu-server` if detected). Refuse `~`, `/`, `/Users`, `/Applications`, or `/System` unless explicitly justified and confirmed.
-2. **Ubuntu felhasználónév (Ubuntu username):** Lowercase POSIX username (`^[a-z_][a-z0-9_-]{0,31}$`), e.g. derived from `id -un` (lowercased/sanitized).
-3. **VM neve (VM name):** Default `AC-Linux-Server` (if already taken, propose `AC-Linux-Server-2` or ask whether to repair/reuse the existing VM).
-4. **Memória, CPU és lemezméret:** Present the auto-sized defaults (e.g., 4096 MiB RAM, 4 vCPU, 64 GiB dynamic disk).
-5. **VS Code Remote - SSH integráció:** Default `Igen` if VS Code is installed, `Nem` otherwise.
-6. **Tantárgyi eszközök (`libio.a`, `io.inc`, `nlink`, `actest`):** Note that these are **not** included in this GitHub repository; ask if the student already has authorized local copies (and their path) or wants to install only the base Linux + NASM/GCC/binutils environment for now.
-7. **SSH kulcs választás (ha már létezik `~/.ssh/*.pub`):** Ask whether to create a dedicated key `~/.ssh/id_ed25519_ac_server` (recommended) or reuse an existing public key.
+**Safe path normalization (supports spaces, Unicode, Hungarian accents):**
+```bash
+normalize_shared_dir() {
+  local raw="$1"
+  raw="${raw/#\~/$HOME}"
+  local parent base
+  parent="$(dirname "$raw")"
+  base="$(basename "$raw")"
+  if [ -d "$raw" ]; then
+    (cd "$raw" && pwd -P)
+  elif [ -d "$parent" ]; then
+    printf '%s/%s\n' "$(cd "$parent" && pwd -P)" "$base"
+  else
+    printf '%s\n' "$raw"
+  fi
+}
+```
+Validate: `SHARED_DIR` must not equal `"$HOME"`, `"/"`, `"/Users"`, `"/Applications"`, or `"/System"`; `GUEST_USER` must match `^[a-z_][a-z0-9_-]{0,31}$`.
 
-**Path validation & normalization (supports spaces, Unicode, and Hungarian accented characters such as `áéíóöőúüű`):**
-- Expand leading `~/` safely using `"$HOME"`.
-- Resolve parent directory with `cd` + `pwd -P` (without failing if the leaf directory does not exist yet).
-- Always double-quote `"$SHARED_DIR"` in every shell command and pass it as an AppleScript `POSIX file` argument (never unquoted string interpolation).
-- Never delete or overwrite existing files in `"$SHARED_DIR"`.
-
-- **Expected outputs:** Validated configuration variables for all decisions.
-- **Verification commands:** Validate username regex (`^[a-z_][a-z0-9_-]{0,31}$`), verify `"$SHARED_DIR"` is not `$HOME` or `/`, verify chosen SSH port is free.
-- **Success criteria:** Every required input is collected and validated.
-- **Failure conditions:** Invalid username, forbidden shared path (`/` or `$HOME`), or contradictory input.
-- **Recovery instructions:** Explain the issue briefly in Hungarian and re-ask only the invalid field.
-
----
-
-### Stage 3: `PLAN_APPROVED` (Installation Plan and Explicit Approval Gate)
-
-- **Preconditions:** `USER_INPUT` succeeded.
-- **Student approval required:** **YES (MANDATORY GATE)**. Do **not** make any system changes before explicit approval.
-- **Exact operations:** Present a clear Hungarian summary containing **all 14 items**:
-  1. **Ubuntu verzió:** Ubuntu Server 24.04.5 LTS (`amd64` / `x86_64`).
-  2. **UTM döntés:** Reuse existing `/Applications/UTM.app` (version X.Y.Z) OR install official UTM (`UTM.dmg` / Homebrew Cask).
-  3. **VM név és tárolási hely:** e.g., `AC-Linux-Server` in `~/Library/Containers/com.utmapp.UTM/Data/Documents/`.
-  4. **Architektúra és backend:** `x86_64` emulation via UTM **QEMU** backend (`machine: q35`, `hypervisor: false`, `uefi: true`).
-  5. **Erőforrások:** RAM (MiB), CPU cores, 64 GiB dynamic qcow2 disk.
-  6. **Megosztott macOS mappa:** Normalized path (e.g. `/Users/<user>/Documents/AC-Labor`).
-  7. **Ubuntu csatolási pont:** `/mnt/utm` (VirtFS/9p tag `share`, with `bindfs` fallback if needed).
-  8. **Ubuntu felhasználónév és hostnév:** `<guest_user>`, `<guest_hostname>` (default `ac-server`).
-  9. **SSH hitelesítés:** Dedicated Ed25519 SSH key (`~/.ssh/id_ed25519_ac_server`), password SSH login disabled (`allow-pw: false`).
-  10. **SSH port és alias:** `127.0.0.1:<port>` (default `2222`) -> guest `:22`, SSH alias `ac-server`.
-  11. **Telepítendő csomagok/alkalmazások:** Guest: `openssh-server`, `qemu-guest-agent`, `nasm`, `gcc`, `libc6-dev`, `binutils`, `bindfs` (if fallback needed). Host: UTM (only if missing), VS Code `ms-vscode-remote.remote-ssh` (only if approved).
-  12. **Módosítandó meglévő fájlok:** `~/.ssh/config` (scoped `ac-server` block, backed up first), `~/.ssh/known_hosts` (only verified `[127.0.0.1]:<port>` entry), `~/.local/state/ac-linux-setup/state.json`.
-  13. **Letöltések és helyigény:** Ubuntu 24.04.5 ISO (~3.1 GB), UTM DMG (~400 MB if needed), initial VM disk (~4–6 GB, grows up to 64 GiB max).
-  14. **Ismert korlátok / manuális jóváhagyások:** First-time macOS Automation permission dialog (Terminal -> UTM), Gatekeeper/administrator prompt if installing UTM, x86_64 emulation install time (~10–25 min depending on Apple Silicon model), and any missing course-specific files (`libio.a`, `io.inc`, `nlink`, `actest`).
-
-- **Success criteria:** Explicit student confirmation (e.g., "Igen", "Mehet", "Jóváhagyom").
-- **Failure conditions:** Student declines or requests changes.
-- **Recovery instructions:** Return to `USER_INPUT` to adjust parameters, or exit cleanly without touching the system. If any later stage requires a **materially different** change from the approved plan, pause and request additional approval.
+- **Success criteria:** All required choices collected and validated.
+- **Failure / Recovery:** Explain any invalid field in Hungarian and re-ask only that field.
 
 ---
 
-### Stage 4: `HOST_PREPARED` (UTM, ISO, Checksums, SSH Key, and Seed Media)
+### Stage 3: `PLAN_APPROVED` (Installation Plan & Explicit Approval Gate)
+
+- **Preconditions:** `USER_INPUT` passed.
+- **Student approval required:** **YES (MANDATORY GATE).**
+- **Exact operations:** Present a concise Hungarian plan covering all 14 items:
+  1. Ubuntu version (`Ubuntu Server 24.04.5 LTS amd64`)
+  2. UTM reuse vs. install decision
+  3. VM name and UTM storage location (`~/Library/Containers/com.utmapp.UTM/Data/Documents/`)
+  4. Architecture (`x86_64`) and backend (`QEMU`, `machine: q35`, `hypervisor: false`, `uefi: true`)
+  5. RAM, CPU cores, and 64 GiB dynamic qcow2 disk
+  6. Normalized macOS shared directory path
+  7. Guest mount point (`/mnt/utm`, VirtFS/9p tag `share`, `bindfs` fallback if needed)
+  8. Ubuntu username and hostname (`ac-server`)
+  9. Auth method: SSH public-key login (`allow-pw: false`) + local Linux password hash set interactively via terminal (never shared in chat; no permanent `NOPASSWD:ALL`)
+  10. Localhost-only SSH forwarding (`127.0.0.1:<port>` → `:22`) and SSH alias (`ac-server`)
+  11. Packages/apps to install (guest: `openssh-server`, `qemu-guest-agent`, `nasm`, `gcc`, `libc6-dev`, `binutils`, `bindfs` if needed; host: UTM if missing, VS Code Remote-SSH if approved)
+  12. Existing files to modify (`~/.ssh/config`, `~/.ssh/known_hosts` — both backed up first — and `~/.local/state/ac-linux-setup/state.json`)
+  13. Downloads & storage (~3.1 GB ISO, ~400 MB UTM DMG if needed, ~4–6 GB initial disk growing up to 64 GiB)
+  14. Known limitations & manual approvals (macOS Automation/Gatekeeper prompts, interactive password prompt on `/dev/tty`, 10–25 min emulated install time, missing course-specific files if not supplied).
+- **Success criteria:** Explicit student approval. Any later material deviation requires re-approval.
+
+---
+
+### Stage 4: `HOST_PREPARED` (UTM, ISO, Checksums, SSH Key, Password Hash, and Seed ISO)
 
 - **Preconditions:** `PLAN_APPROVED` passed.
-- **Student approval required:** Only if macOS prompts for administrator password (installing UTM to `/Applications`) or Automation consent.
+- **Student approval required:** Only for macOS Gatekeeper/admin prompts (if installing UTM) and the interactive `/dev/tty` Ubuntu password prompt.
 - **Exact operations:**
 
-#### 4.1. Initialize State, Temp Workspace, and Shared Directory
+#### 4.1. Initialize Workspace, Shared Directory, and State
 
 ```bash
-STATE_DIR="${HOME}/.local/state/ac-linux-setup"
-mkdir -p "${STATE_DIR}/logs"
-chmod 700 "${STATE_DIR}"
-
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ac-setup.XXXXXX")"
 chmod 700 "${WORK_DIR}"
-
-# Create shared directory if it does not exist (preserves all existing files)
 mkdir -p "${SHARED_DIR}"
 ```
 
-#### 4.2. Install or Verify UTM
+#### 4.2. Install (If Needed) and Verify UTM
 
-If `/Applications/UTM.app` is missing:
-- **Method 1 (if Homebrew is installed):** `brew install --cask utm`
-- **Method 2 (native macOS, no Homebrew required):**
+If `/Applications/UTM.app` is missing, install via `brew install --cask utm` (if Homebrew is present) or native macOS DMG download:
 ```bash
-curl -fL --retry 3 --retry-delay 5 -o "${WORK_DIR}/UTM.dmg" \
-  "https://github.com/utmapp/UTM/releases/latest/download/UTM.dmg"
-UTM_MNT="${WORK_DIR}/utm-dmg"
-mkdir -p "${UTM_MNT}"
-hdiutil attach -readonly -nobrowse -mountpoint "${UTM_MNT}" "${WORK_DIR}/UTM.dmg"
-cp -R "${UTM_MNT}/UTM.app" /Applications/UTM.app
-hdiutil detach "${UTM_MNT}"
-```
+if [ ! -d "/Applications/UTM.app" ]; then
+  if command -v brew >/dev/null 2>&1; then
+    brew install --cask utm
+  else
+    curl -fL --retry 3 --retry-delay 5 -o "${WORK_DIR}/UTM.dmg" \
+      "https://github.com/utmapp/UTM/releases/latest/download/UTM.dmg"
+    UTM_MNT="${WORK_DIR}/utm-dmg"
+    mkdir -p "${UTM_MNT}"
+    hdiutil attach -readonly -nobrowse -mountpoint "${UTM_MNT}" "${WORK_DIR}/UTM.dmg"
+    cp -R "${UTM_MNT}/UTM.app" /Applications/UTM.app
+    hdiutil detach "${UTM_MNT}"
+  fi
+fi
 
-Verify UTM code signature and notarization (mandatory for both existing and newly installed UTM):
-```bash
 codesign --verify --deep --strict /Applications/UTM.app
 spctl --assess --type execute /Applications/UTM.app
-```
 
-Verify UTM scripting dictionary supports required properties:
-```bash
 UTM_SDEF="/Applications/UTM.app/Contents/Resources/UTM.sdef"
 test -f "${UTM_SDEF}"
 grep -q 'name="directory share mode"' "${UTM_SDEF}"
@@ -347,7 +326,7 @@ grep -q 'name="port forwards"' "${UTM_SDEF}"
 grep -q 'name="update registry"' "${UTM_SDEF}"
 grep -q 'name="qemu additional arguments"' "${UTM_SDEF}"
 ```
-*(If an older UTM < 4.5 is installed and lacks these properties, ask the student for approval to upgrade UTM rather than hacking `config.plist`.)*
+*(If an older UTM < 4.5 lacks these properties, ask the student to approve upgrading UTM rather than editing `config.plist`.)*
 
 #### 4.3. Download and Verify Ubuntu Server 24.04.5 LTS (`amd64`) ISO
 
@@ -357,11 +336,9 @@ mkdir -p "${ISO_DIR}"
 UBUNTU_BASE="https://releases.ubuntu.com/24.04"
 ISO_NAME="ubuntu-24.04.5-live-server-amd64.iso"
 
-# Reuse an already-downloaded ISO if its checksum matches; otherwise download
 curl -fsSL -o "${ISO_DIR}/SHA256SUMS" "${UBUNTU_BASE}/SHA256SUMS"
 curl -fsSL -o "${ISO_DIR}/SHA256SUMS.gpg" "${UBUNTU_BASE}/SHA256SUMS.gpg"
 
-# Optional GPG signature verification if gpg is installed
 if command -v gpg >/dev/null 2>&1; then
   GNUPGHOME="${WORK_DIR}/gnupg"
   mkdir -p "${GNUPGHOME}" && chmod 700 "${GNUPGHOME}"
@@ -370,13 +347,11 @@ if command -v gpg >/dev/null 2>&1; then
   gpg --batch --verify "${ISO_DIR}/SHA256SUMS.gpg" "${ISO_DIR}/SHA256SUMS"
 fi
 
-# Download ISO if not reusing a verified existing copy
-if [ ! -f "${ISO_PATH:-}" ]; then
+if [ -z "${ISO_PATH:-}" ] || [ ! -f "${ISO_PATH}" ]; then
   ISO_PATH="${ISO_DIR}/${ISO_NAME}"
   curl -fL --retry 3 --retry-delay 5 -C - -o "${ISO_PATH}" "${UBUNTU_BASE}/${ISO_NAME}"
 fi
 
-# Verify SHA-256 using native macOS shasum (BSD-safe; sha256sum is not native on macOS)
 EXPECTED_SHA="$(awk -v f="*${ISO_NAME}" '$2 == f { print $1 }' "${ISO_DIR}/SHA256SUMS")"
 ACTUAL_SHA="$(shasum -a 256 "${ISO_PATH}" | awk '{ print $1 }')"
 test -n "${EXPECTED_SHA}" && test "${EXPECTED_SHA}" = "${ACTUAL_SHA}"
@@ -385,42 +360,122 @@ test -n "${EXPECTED_SHA}" && test "${EXPECTED_SHA}" = "${ACTUAL_SHA}"
 #### 4.4. Prepare Dedicated SSH Key (Never Overwrite Existing Keys)
 
 ```bash
-mkdir -p "${HOME}/.ssh"
-chmod 700 "${HOME}/.ssh"
-SSH_KEY_PATH="${HOME}/.ssh/id_ed25519_ac_server"
+mkdir -p "${HOME}/.ssh" && chmod 700 "${HOME}/.ssh"
+SSH_KEY_PATH="${SSH_KEY_PATH:-${HOME}/.ssh/id_ed25519_ac_server}"
 if [ ! -f "${SSH_KEY_PATH}" ]; then
-  ssh-keygen -t ed25519 -N "" -C "ac-server-$(id -un)@$(scutil --get LocalHostName 2>/dev/null || hostname -s)" -f "${SSH_KEY_PATH}"
+  ssh-keygen -t ed25519 -N "" \
+    -C "ac-server-$(id -un)@$(scutil --get LocalHostName 2>/dev/null || hostname -s)" \
+    -f "${SSH_KEY_PATH}"
 fi
 chmod 600 "${SSH_KEY_PATH}"
 chmod 644 "${SSH_KEY_PATH}.pub"
-SSH_PUBKEY="$(cat "${SSH_KEY_PATH}.pub")"
 ```
 
-#### 4.5. Extract Kernel & Initrd for Noninteractive Autoinstall Boot
+#### 4.5. Generate Local Ubuntu Password Hash Safely (Interactive `/dev/tty`, Zero Plaintext Exposure)
+
+macOS `/usr/bin/openssl` (LibreSSL) does **not** support `openssl passwd -6`, and Python 3.13+ removed `crypt`. Generate a standard glibc `$6$` SHA-512-crypt hash interactively on `/dev/tty` into a `0600` file so the AI never sees the plaintext password and the VM never needs `NOPASSWD:ALL`:
+
+```bash
+PW_HASH_FILE="${WORK_DIR}/pw.hash"
+rm -f "${PW_HASH_FILE}"
+(umask 077; touch "${PW_HASH_FILE}")
+
+if command -v python3 >/dev/null 2>&1; then
+  python3 - "${PW_HASH_FILE}" <<'PY'
+import getpass, hashlib, secrets, sys
+
+B64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+def sha512_crypt(password: str, salt: str, rounds: int = 5000) -> str:
+    pw, sb = password.encode("utf-8"), salt[:16].encode("utf-8")
+    plen, slen = len(pw), len(sb)
+    b = hashlib.sha512(pw + sb + pw).digest()
+    a_ctx = hashlib.sha512(pw + sb)
+    for _ in range(plen // 64): a_ctx.update(b)
+    a_ctx.update(b[:plen % 64])
+    cnt = plen
+    while cnt > 0:
+        a_ctx.update(b if (cnt & 1) else pw)
+        cnt >>= 1
+    a = a_ctx.digest()
+    dp_ctx = hashlib.sha512()
+    for _ in range(plen): dp_ctx.update(pw)
+    dp = dp_ctx.digest()
+    p = (dp * (plen // 64)) + dp[:plen % 64]
+    ds_ctx = hashlib.sha512()
+    for _ in range(16 + a[0]): ds_ctx.update(sb)
+    ds = ds_ctx.digest()
+    s = (ds * (slen // 64)) + ds[:slen % 64]
+    c = a
+    for i in range(rounds):
+        ctx = hashlib.sha512()
+        ctx.update(p if (i & 1) else c)
+        if i % 3: ctx.update(s)
+        if i % 7: ctx.update(p)
+        ctx.update(c if (i & 1) else p)
+        c = ctx.digest()
+    def enc(b2, b1, b0, n):
+        w = (b2 << 16) | (b1 << 8) | b0
+        return "".join(B64[(w >> (6 * i)) & 0x3f] for i in range(n))
+    order = [
+        (0,21,42),(22,43,1),(44,2,23),(3,24,45),(25,46,4),
+        (47,5,26),(6,27,48),(28,49,7),(50,8,29),(9,30,51),
+        (31,52,10),(53,11,32),(12,33,54),(34,55,13),(56,14,35),
+        (15,36,57),(37,58,16),(59,17,38),(18,39,60),(40,61,19),(62,20,41)
+    ]
+    out = "".join(enc(c[i], c[j], c[k], 4) for i, j, k in order) + enc(0, 0, c[63], 2)
+    return f"$6${salt[:16]}${out}"
+
+while True:
+    p1 = getpass.getpass("Ubuntu jelszó (sudo/konzol használathoz): ")
+    p2 = getpass.getpass("Ubuntu jelszó újra: ")
+    if not p1:
+        print("A jelszó nem lehet üres.", file=sys.stderr)
+        continue
+    if p1 != p2:
+        print("A két jelszó nem egyezik, próbáld újra.", file=sys.stderr)
+        continue
+    break
+
+salt = "".join(secrets.choice(B64) for _ in range(16))
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    f.write(sha512_crypt(p1, salt) + "\n")
+PY
+elif command -v brew >/dev/null 2>&1 && [ -x "$(brew --prefix openssl@3 2>/dev/null)/bin/openssl" ]; then
+  "$(brew --prefix openssl@3)/bin/openssl" passwd -6 > "${PW_HASH_FILE}"
+elif command -v mkpasswd >/dev/null 2>&1; then
+  mkpasswd --method=SHA-512 > "${PW_HASH_FILE}"
+else
+  echo "ERROR: Neither python3, Homebrew openssl@3, nor mkpasswd is available to generate a SHA-512 password hash." >&2
+  exit 1
+fi
+grep -q '^\$6\$' "${PW_HASH_FILE}"
+```
+
+#### 4.6. Extract Kernel/Initrd, Generate & Validate Subiquity `user-data`, and Build `CIDATA` Seed ISO
 
 ```bash
 ISO_MNT="${WORK_DIR}/ubuntu-iso-mnt"
 BOOT_DIR="${WORK_DIR}/boot"
-mkdir -p "${ISO_MNT}" "${BOOT_DIR}"
+SEED_DIR="${WORK_DIR}/seed"
+mkdir -p "${ISO_MNT}" "${BOOT_DIR}" "${SEED_DIR}"
+
 hdiutil attach -readonly -nobrowse -mountpoint "${ISO_MNT}" "${ISO_PATH}"
 cp "${ISO_MNT}/casper/vmlinuz" "${BOOT_DIR}/vmlinuz"
 cp "${ISO_MNT}/casper/initrd" "${BOOT_DIR}/initrd"
 hdiutil detach "${ISO_MNT}"
 test -s "${BOOT_DIR}/vmlinuz" && test -s "${BOOT_DIR}/initrd"
-```
 
-#### 4.6. Generate and Validate Subiquity Autoinstall `NoCloud` Seed ISO
-
-Create `${WORK_DIR}/seed/meta-data` and `${WORK_DIR}/seed/user-data`.
-
-**`meta-data` template:**
-```yaml
+# Write meta-data and user-data safely without sed delimiter hazards
+cat > "${SEED_DIR}/meta-data" <<EOF
 instance-id: ac-linux-server-01
-local-hostname: ac-server
-```
+local-hostname: ${GUEST_HOSTNAME}
+EOF
 
-**`user-data` template (SSH public-key authentication; omits `identity` in favor of `user-data` per Subiquity docs so no plaintext password or unsupported macOS `openssl passwd -6` is required):**
-```yaml
+SSH_PUBKEY="$(cat "${SSH_KEY_PATH}.pub")"
+PW_HASH="$(cat "${PW_HASH_FILE}")"
+
+cat > "${SEED_DIR}/user-data" <<EOF
 #cloud-config
 autoinstall:
   version: 1
@@ -440,11 +495,16 @@ autoinstall:
   storage:
     layout:
       name: direct
+  identity:
+    hostname: "${GUEST_HOSTNAME}"
+    realname: "${GUEST_USER}"
+    username: "${GUEST_USER}"
+    password: '${PW_HASH}'
   ssh:
     install-server: true
     allow-pw: false
     authorized-keys:
-      - "__SSH_PUBKEY__"
+      - "${SSH_PUBKEY}"
   packages:
     - openssh-server
     - qemu-guest-agent
@@ -452,57 +512,51 @@ autoinstall:
     - gcc
     - libc6-dev
     - binutils
-  user-data:
-    hostname: __GUEST_HOSTNAME__
-    manage_etc_hosts: true
-    disable_root: true
-    users:
-      - name: __GUEST_USER__
-        gecos: "__GUEST_USER__"
-        groups: [adm, sudo]
-        shell: /bin/bash
-        lock_passwd: true
-        sudo: ["ALL=(ALL) NOPASSWD:ALL"]
-        ssh_authorized_keys:
-          - "__SSH_PUBKEY__"
   late-commands:
     - curtin in-target --target=/target -- systemctl enable ssh qemu-guest-agent
     - curtin in-target --target=/target -- mkdir -p /mnt/utm
     - curtin in-target --target=/target -- chmod 0555 /mnt/utm
   shutdown: poweroff
-```
+EOF
+chmod 600 "${SEED_DIR}/user-data"
+rm -f "${PW_HASH_FILE}"
 
-> **Note on passwords and `sudo`:**
-> - macOS ships LibreSSL (`/usr/bin/openssl`), which does **not** support `openssl passwd -6`, and Python 3.13+ removed the `crypt` module. Therefore, SSH key auth with `lock_passwd: true` and `NOPASSWD:ALL` is the most reliable, cross-version macOS approach that never exposes passwords in chat or shell history.
-> - If the student later wants a local console/sudo password, they can set it interactively after setup via `ssh -t ac-server "sudo passwd ${GUEST_USER}"` and optionally remove the `NOPASSWD` rule in `/etc/sudoers.d/90-cloud-init-users`.
-> - If the student explicitly requests a password during install AND Homebrew OpenSSL 3 (`$(brew --prefix openssl@3)/bin/openssl passwd -6`) or `mkpasswd` is available, generate the hash interactively via `/dev/tty` into a `0600` temp file (never printed to stdout/AI) and populate `identity.password` instead.
+# Validate YAML syntax using native macOS Ruby Psych (no PyYAML required)
+/usr/bin/ruby -ryaml -e '
+  raw = File.read(ARGV[0])
+  raise "Missing #cloud-config header" unless raw.lines.first.to_s.strip == "#cloud-config"
+  doc = YAML.safe_load(raw)
+  ai = doc["autoinstall"] || raise("Missing autoinstall block")
+  raise "Invalid version" unless ai["version"] == 1
+  raise "Missing identity password hash" unless ai.dig("identity", "password").to_s.start_with?("$6$")
+  raise "Missing ssh authorized-keys" if Array(ai.dig("ssh", "authorized-keys")).empty?
+  raise "Expected shutdown: poweroff" unless ai["shutdown"] == "poweroff"
+' "${SEED_DIR}/user-data"
 
-**Validate `user-data` before creating `seed.iso`:**
-1. Verify `#cloud-config` header is on line 1.
-2. Parse YAML strictly (e.g., via `python3 -c 'import yaml, sys; ...'` if PyYAML is installed, or fetch Subiquity's official validator `https://raw.githubusercontent.com/canonical/subiquity/main/scripts/validate-autoinstall-user-data.py` + schema if `python3` + `jsonschema` are available).
-3. Verify no unreplaced `__PLACEHOLDER__` tokens remain.
-
-**Create `CIDATA` Seed ISO using native macOS `hdiutil` (no third-party `xorriso` or `mkisofs` needed):**
-```bash
 SEED_ISO="${WORK_DIR}/seed.iso"
-hdiutil makehybrid -o "${SEED_ISO}" -iso -joliet -default-volume-name CIDATA "${WORK_DIR}/seed"
+hdiutil makehybrid -o "${SEED_ISO}" -iso -joliet -default-volume-name CIDATA "${SEED_DIR}"
 test -s "${SEED_ISO}"
+
+save_state "HOST_PREPARED" \
+  "work_dir=${WORK_DIR}" "iso_path=${ISO_PATH}" "seed_iso=${SEED_ISO}" \
+  "shared_dir_host=${SHARED_DIR}" "mount_point_guest=/mnt/utm" \
+  "guest_user=${GUEST_USER}" "guest_hostname=${GUEST_HOSTNAME}" \
+  "ssh_alias=${SSH_ALIAS}" "ssh_host_port=${SSH_HOST_PORT}" "ssh_key_path=${SSH_KEY_PATH}" \
+  "vm_name=${VM_NAME}" "vscode_requested=${VSCODE_REQUESTED}"
 ```
 
-- **Verification commands:** `codesign --verify --deep --strict /Applications/UTM.app`, SHA-256 equality check, `test -s "${SEED_ISO}"`, `test -s "${BOOT_DIR}/vmlinuz"`, `test -s "${BOOT_DIR}/initrd"`.
-- **Success criteria:** UTM verified, ISO checksum verified, SSH key ready, kernel/initrd extracted, `user-data` validated, `seed.iso` created with `CIDATA` volume label.
-- **Failure conditions:** Checksum mismatch, invalid signature, `hdiutil` failure, YAML validation error.
-- **Recovery instructions:** Re-download corrupted artifacts (max 2 retries); if checksum still fails, stop and report the mismatch.
+- **Verification & Success criteria:** UTM signature valid, ISO SHA-256 matches `SHA256SUMS`, `user-data` passes Ruby YAML + required-key checks, `seed.iso` non-empty, `state.json` records `HOST_PREPARED`.
+- **Failure / Recovery:** Retry corrupted downloads max 2 times; abort if checksum mismatch persists.
 
 ---
 
 ### Stage 5: `VM_CREATED` (Programmatic UTM VM Provisioning)
 
 - **Preconditions:** `HOST_PREPARED` passed.
-- **Student approval required:** Only if macOS shows the first-time Automation permission dialog ("Terminal wants to control UTM").
-- **Exact operations:** Create the QEMU `x86_64` VM using UTM's documented AppleScript API (`UTM.sdef`), attach the virtual disk + Ubuntu ISO + `CIDATA` seed ISO, configure `Emulated VLAN` with localhost-only (`127.0.0.1`) SSH port forwarding, configure a PTTY serial port for nonvisual diagnostics, set `directory share mode:VirtFS`, bind the student's shared folder via `update registry`, and pass temporary direct-kernel-boot arguments via `qemu additional arguments`.
+- **Student approval required:** Only if macOS shows the first-time Automation permission dialog (Terminal → UTM).
+- **Exact operations:** Write and run `${WORK_DIR}/create_vm.applescript`.
 
-Save and run this temporary AppleScript (`${WORK_DIR}/create_vm.applescript`) via `osascript`:
+> **Critical UTM quoting rule (verified in `UTMQemuConfiguration+Arguments.swift`):** UTM splits every `qemu additional arguments` `argument string` on unquoted whitespace. Therefore `vmlinuzPath`, `initrdPath`, and the multi-word `kernelAppend` **must** be wrapped in literal double quotes (`"\"" & ... & "\""`) inside `argument string`.
 
 ```applescript
 on run argv
@@ -519,7 +573,6 @@ on run argv
     set kernelAppend to item 11 of argv
 
     tell application "UTM"
-        -- Ensure no duplicate VM with the same name exists
         repeat with existingVM in virtual machines
             if (name of existingVM) is vmName then
                 error "VM already exists with name: " & vmName
@@ -532,6 +585,7 @@ on run argv
         set vmlinuzFile to POSIX file vmlinuzPath
         set initrdFile to POSIX file initrdPath
 
+        set q to "\""
         set newVM to make new virtual machine with properties {backend:qemu, configuration:{¬
             name:vmName, ¬
             architecture:"x86_64", ¬
@@ -556,15 +610,15 @@ on run argv
             }, ¬
             qemu additional arguments:{¬
                 {argument string:"-kernel", file urls:{}}, ¬
-                {argument string:vmlinuzPath, file urls:{vmlinuzFile}}, ¬
+                {argument string:(q & vmlinuzPath & q), file urls:{vmlinuzFile}}, ¬
                 {argument string:"-initrd", file urls:{}}, ¬
-                {argument string:initrdPath, file urls:{initrdFile}}, ¬
+                {argument string:(q & initrdPath & q), file urls:{initrdFile}}, ¬
                 {argument string:"-append", file urls:{}}, ¬
-                {argument string:kernelAppend, file urls:{}}¬
+                {argument string:(q & kernelAppend & q), file urls:{}}¬
             }¬
         }}
 
-        -- Bind the VirtFS shared directory with macOS security-scoped bookmark
+        -- Bind VirtFS shared directory with macOS security-scoped bookmark
         update registry newVM with {sharedDirFile}
 
         return id of newVM
@@ -572,66 +626,92 @@ on run argv
 end run
 ```
 
-Invoke with:
+Invoke and verify:
 ```bash
-KERNEL_APPEND="autoinstall ds=nocloud console=ttyS0,115200n8 ---"
+KERNEL_APPEND="autoinstall ds=nocloud cloud-config-url=/dev/null console=tty1 console=ttyS0,115200n8 ---"
 VM_UUID="$(osascript "${WORK_DIR}/create_vm.applescript" \
   "${VM_NAME}" "${VM_RAM_MIB}" "${VM_CPUS}" "65536" "${SSH_HOST_PORT}" \
   "${ISO_PATH}" "${SEED_ISO}" "${SHARED_DIR}" \
   "${BOOT_DIR}/vmlinuz" "${BOOT_DIR}/initrd" "${KERNEL_APPEND}")"
-```
 
-> **Important notes on UTM version compatibility:**
-> - Always store and address the VM by `${VM_UUID}` in all subsequent commands.
-> - **Do not** blindly edit `config.plist`. Only if `osascript` reports an unsupported property on a specific UTM version should you inspect the VM's `configuration` record via AppleScript first; if a `config.plist` edit is ever unavoidable, require a stopped VM, a backup copy (`cp config.plist config.plist.bak`), explicit version check, and AppleScript reload verification.
-
-- **Expected outputs:** A valid UUID string (e.g. `XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX`).
-- **Verification commands:**
-```bash
+test -n "${VM_UUID}"
 /Applications/UTM.app/Contents/MacOS/utmctl status "${VM_UUID}"
 osascript -e "tell application \"UTM\" to get {name, backend, status} of virtual machine id \"${VM_UUID}\""
+save_state "VM_CREATED" "vm_uuid=${VM_UUID}"
 ```
-- **Success criteria:** VM exists with `${VM_UUID}`, `backend` is `qemu`, `status` is `stopped`, and `configuration` reflects `x86_64`, `VirtFS`, `emulated` network with `127.0.0.1:<port> -> :22`, and PTTY serial port.
-- **Failure conditions:** AppleScript error (e.g., Automation permission denied `-1743`, duplicate name, unsupported property).
-- **Recovery instructions:**
-  - Error `-1743`: Ask the student in Hungarian to enable Terminal -> UTM in *System Settings -> Privacy & Security -> Automation*, then re-run.
-  - If UTM rejects `qemu additional arguments` with `file urls` on a specific UTM version: fall back to **Method B (Repacked ISO with `xorriso`)** if `xorriso` is available, or stop and explain the minimal manual step.
+
+- **Success criteria:** Valid `${VM_UUID}`, `backend` is `qemu`, `status` is `stopped`, `state.json` records `VM_CREATED`.
+- **Failure / Recovery:** Error `-1743` → ask student to enable Terminal → UTM under *System Settings → Privacy & Security → Automation*, then retry. Never blindly edit `config.plist`.
 
 ---
 
-### Stage 6: `UBUNTU_INSTALLED` (Unattended Installation & Media Detachment)
+### Stage 6: `UBUNTU_INSTALLED` (Unattended Installation, Serial Monitoring, and Media Detachment)
 
 - **Preconditions:** `VM_CREATED` passed.
-- **Student approval required:** No (unless fallback requires student action).
+- **Student approval required:** No (unless an unrecoverable boot error requires student decision).
 - **Exact operations:**
 
-#### 6.1. Start VM and Monitor Serial Console + Bounded Status Polling
+#### 6.1. Boot Installer, Capture PTTY Serial Output, and Poll With Hard Timeout (45 min)
 
 ```bash
-/Applications/UTM.app/Contents/MacOS/utmctl start "${VM_UUID}" --hide
+UTMCTL="/Applications/UTM.app/Contents/MacOS/utmctl"
+SERIAL_LOG="${LOG_DIR}/install-serial.log"
+: > "${SERIAL_LOG}"
 
-# Query the PTTY device path for nonvisual serial logging (bounded, non-blocking)
-sleep 3
+"${UTMCTL}" start "${VM_UUID}" --hide
+sleep 4
+
 SERIAL_TTY="$(osascript -e "tell application \"UTM\" to get address of serial port 1 of virtual machine id \"${VM_UUID}\"" 2>/dev/null || true)"
+SERIAL_PID=""
+cleanup_serial() {
+  [ -n "${SERIAL_PID}" ] && kill "${SERIAL_PID}" 2>/dev/null || true
+}
+trap cleanup_serial EXIT
+
+if [ -n "${SERIAL_TTY}" ] && [ -c "${SERIAL_TTY}" ]; then
+  cat "${SERIAL_TTY}" >> "${SERIAL_LOG}" 2>/dev/null &
+  SERIAL_PID=$!
+fi
+
+# Bounded polling: up to 45 minutes (135 * 20s).
+# Autoinstall uses `shutdown: poweroff`, so completion transitions VM status to `stopped`.
+INSTALL_OK=0
+FATAL_ERR=0
+for i in $(seq 1 135); do
+  ST="$("${UTMCTL}" status "${VM_UUID}" 2>/dev/null | tr -d '\r' || echo unknown)"
+  if [ "${ST}" = "stopped" ]; then
+    INSTALL_OK=1
+    break
+  fi
+  if grep -qE "Unable to find a medium containing a live file system|Subiquity.*crash|autoinstall.*failed" "${SERIAL_LOG}" 2>/dev/null; then
+    FATAL_ERR=1
+    "${UTMCTL}" stop "${VM_UUID}" --force || true
+    break
+  fi
+  sleep 20
+done
+
+cleanup_serial
+trap - EXIT
+
+if [ "${FATAL_ERR}" -eq 1 ]; then
+  echo "FATAL installer error detected in ${SERIAL_LOG}:" >&2
+  tail -n 40 "${SERIAL_LOG}" >&2
+  exit 1
+fi
+if [ "${INSTALL_OK}" -ne 1 ]; then
+  echo "TIMEOUT: Ubuntu installation did not finish within 45 minutes." >&2
+  tail -n 40 "${SERIAL_LOG}" >&2
+  exit 1
+fi
 ```
 
-Capture serial output in the background to `${LOG_DIR}/install-serial.log` (if `${SERIAL_TTY}` is a valid `/dev/ttys*` path) so you can inspect boot progress, `casper` ISO detection, and Subiquity logs without any GUI.
+> **Single clean fallback if `casper` reports `Unable to find a medium containing a live file system`:**
+> Do **not** use an HTTP `url=` RAM-download fallback (downloading a 3.1 GB ISO into RAM will OOM 3–4 GiB VMs). Instead, ensure the VM is stopped, switch the removable Ubuntu ISO drive's `interface` from `USB` to `IDE` (AHCI optical on `q35`) via AppleScript `update configuration`, and retry Stage 6.1 once. If it still fails, stop and report the serial log to the student.
 
-Poll `utmctl status "${VM_UUID}"` every 20 seconds with a **hard timeout of 45 minutes** (135 iterations; x86_64 emulation on Apple Silicon typically takes 10–25 minutes):
-- Because `user-data` specifies `shutdown: poweroff`, successful installation ends with the VM transitioning cleanly to **`stopped`** — preventing endless installer reboot loops!
-- Watch `${LOG_DIR}/install-serial.log` for fatal installer errors (`Subiquity` crash, `unable to find a medium containing a live file system`, or `cloud-init` schema error). If a fatal error appears for > 2 minutes, stop the VM immediately (`utmctl stop "${VM_UUID}" --force`) rather than waiting 45 minutes.
+#### 6.2. Detach Installation Media and Clear Temporary Kernel Boot Arguments
 
-> **Fallback if `casper` cannot locate the live ISO during direct kernel boot:**
-> If the serial log reports `unable to find a medium containing a live file system`:
-> 1. Stop the VM (`utmctl stop "${VM_UUID}" --force`).
-> 2. Start a temporary localhost HTTP server (`python3 -m http.server <free_http_port> --bind 127.0.0.1 --directory "${WORK_DIR}/iso"`) and pass `url=http://10.0.2.2:<free_http_port>/${ISO_NAME} autoinstall cloud-config-url=/dev/null ds=nocloud console=ttyS0,115200n8 ---` in `qemu additional arguments` (in QEMU Emulated VLAN / SLIRP, `10.0.2.2` reaches host `127.0.0.1`).
-> 3. Restart the VM and monitor again. Stop the temporary HTTP server once installation finishes.
-
-#### 6.2. Detach Installation Media & Remove Temporary Kernel Boot Arguments
-
-**Only after confirming installation completed** (VM is `stopped` AND serial log shows Subiquity completion / `Power down`, not an early crash):
-
-Run `${WORK_DIR}/detach_install_media.applescript`:
+Write `${WORK_DIR}/detach_install_media.applescript`:
 ```applescript
 on run argv
     set vmId to item 1 of argv
@@ -642,7 +722,7 @@ on run argv
         end if
         set cfg to configuration of targetVM
 
-        -- Keep only non-removable drives (the installed VirtIO virtual disk)
+        -- Keep only the non-removable installed VirtIO disk
         set keptDrives to {}
         repeat with d in (drives of cfg)
             if (removable of d) is false then
@@ -651,7 +731,7 @@ on run argv
         end repeat
         set drives of cfg to keptDrives
 
-        -- Clear temporary -kernel / -initrd / -append arguments so VM boots from disk
+        -- Remove temporary -kernel / -initrd / -append so VM boots from disk via UEFI
         set qemu additional arguments of cfg to {}
 
         update configuration targetVM with cfg
@@ -659,208 +739,254 @@ on run argv
 end run
 ```
 
-#### 6.3. Boot Installed OS from Virtual Disk
-
+Invoke, verify detachment, and boot from virtual disk:
 ```bash
-/Applications/UTM.app/Contents/MacOS/utmctl start "${VM_UUID}" --hide
+osascript "${WORK_DIR}/detach_install_media.applescript" "${VM_UUID}"
+
+# Verify exactly 1 drive remains and 0 additional QEMU args remain
+osascript -e "tell application \"UTM\" to set c to configuration of virtual machine id \"${VM_UUID}\"
+tell application \"UTM\" to return {(count of drives of c), (count of qemu additional arguments of c)}"
+
+"${UTMCTL}" start "${VM_UUID}" --hide
+
+# Bounded wait (max 5 minutes) for SSH port on 127.0.0.1 and qemu-guest-agent
+BOOT_OK=0
+for i in $(seq 1 60); do
+  if nc -z -w 2 127.0.0.1 "${SSH_HOST_PORT}" 2>/dev/null; then
+    BOOT_OK=1
+    break
+  fi
+  sleep 5
+done
+test "${BOOT_OK}" -eq 1
+save_state "UBUNTU_INSTALLED"
 ```
 
-Wait (bounded polling, max 5 minutes, every 5 seconds) until `127.0.0.1:${SSH_HOST_PORT}` accepts TCP connections (`nc -z 127.0.0.1 "${SSH_HOST_PORT}"`) or `utmctl exec "${VM_UUID}" --cmd /bin/true` succeeds.
-
-- **Expected outputs:** VM shuts down cleanly after install, ISOs and direct-kernel args are removed, VM boots from its VirtIO disk, and guest SSH port responds on `127.0.0.1:${SSH_HOST_PORT}`.
-- **Verification commands:**
-  - `osascript` confirms `count of drives` == 1 (non-removable VirtIO disk) and `count of qemu additional arguments` == 0.
-  - `utmctl status "${VM_UUID}"` returns `started`.
-  - `nc -z -w 3 127.0.0.1 "${SSH_HOST_PORT}"` succeeds.
-- **Success criteria:** Installed Ubuntu Server boots cleanly from its virtual disk with no installer media attached.
-- **Failure conditions:** Timeout (> 45 min), Subiquity error in serial log, or guest fails to boot from disk after detaching ISOs.
-- **Recovery instructions:** Inspect `${LOG_DIR}/install-serial.log` for the exact failure. Do not blindly retry more than once; report the exact error to the student and ask before resetting or deleting the VM.
+- **Success criteria:** VM stopped cleanly after install, removable ISOs and temporary kernel args detached (`{1, 0}`), VM boots from disk, `127.0.0.1:${SSH_HOST_PORT}` accepts TCP connections, `state.json` records `UBUNTU_INSTALLED`.
+- **Failure / Recovery:** Inspect `${SERIAL_LOG}`. Never delete the VM automatically without student approval.
 
 ---
 
-### Stage 7: `SSH_VERIFIED` (Trusted Host Key, Scoped Config, Noninteractive Access)
+### Stage 7: `SSH_VERIFIED` (Out-of-Band Host-Key Verification & Scoped SSH Config)
 
-- **Preconditions:** `UBUNTU_INSTALLED` passed and `127.0.0.1:${SSH_HOST_PORT}` is listening.
+- **Preconditions:** `UBUNTU_INSTALLED` passed.
 - **Student approval required:** No (already approved in `PLAN_APPROVED`).
 - **Exact operations:**
 
-#### 7.1. Verify Guest SSH Host Key via Trusted Out-of-Band Channel
-
-Do **not** use `StrictHostKeyChecking=no` globally and do **not** blindly delete `~/.ssh/known_hosts`.
-
-Retrieve the guest's real Ed25519 host public key directly from inside the VM via `utmctl exec` (using `qemu-guest-agent`, which was installed by Autoinstall):
+#### 7.1. Verify Guest SSH Host Key Out-of-Band via `utmctl exec`
 
 ```bash
-GUEST_HOST_PUBKEY="$(/Applications/UTM.app/Contents/MacOS/utmctl exec "${VM_UUID}" --cmd /bin/cat /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | awk '{print $1, $2}' || true)"
+UTMCTL="/Applications/UTM.app/Contents/MacOS/utmctl"
+
+# Wait briefly for qemu-guest-agent to come online (max 60s)
+GUEST_HOST_PUBKEY=""
+for i in $(seq 1 12); do
+  GUEST_HOST_PUBKEY="$("${UTMCTL}" exec "${VM_UUID}" --cmd /bin/cat /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | awk '{print $1, $2}' || true)"
+  [ -n "${GUEST_HOST_PUBKEY}" ] && break
+  sleep 5
+done
+test -n "${GUEST_HOST_PUBKEY}"
+
+# Cross-check with ssh-keyscan on 127.0.0.1:${SSH_HOST_PORT}
+SCANNED_KEY="$(ssh-keyscan -t ed25519 -p "${SSH_HOST_PORT}" 127.0.0.1 2>/dev/null | awk '{print $2, $3}')"
+test "${GUEST_HOST_PUBKEY}" = "${SCANNED_KEY}"
+
+# Back up known_hosts and add ONLY the verified [127.0.0.1]:<port> entry
+KNOWN_HOSTS="${HOME}/.ssh/known_hosts"
+touch "${KNOWN_HOSTS}" && chmod 644 "${KNOWN_HOSTS}"
+cp "${KNOWN_HOSTS}" "${STATE_DIR}/known_hosts.bak.$(date +%Y%m%d%H%M%S)"
+ssh-keygen -R "[127.0.0.1]:${SSH_HOST_PORT}" -f "${KNOWN_HOSTS}" >/dev/null 2>&1 || true
+printf '[127.0.0.1]:%s %s\n' "${SSH_HOST_PORT}" "${GUEST_HOST_PUBKEY}" >> "${KNOWN_HOSTS}"
 ```
 
-- **If `utmctl exec` returns the key:** Cross-check it against `ssh-keyscan -t ed25519 -p "${SSH_HOST_PORT}" 127.0.0.1`, back up `~/.ssh/known_hosts` if it exists, remove only an old stale entry for `[127.0.0.1]:${SSH_HOST_PORT}` if and only if the student approved replacing it, and append `[127.0.0.1]:${SSH_HOST_PORT} ${GUEST_HOST_PUBKEY}` to `~/.ssh/known_hosts`.
-- **Fallback if `qemu-guest-agent` is not yet responding:** Read the host key fingerprint from the VM's PTTY serial console or ask the student to verify the displayed `SHA256:...` fingerprint before adding `[127.0.0.1]:${SSH_HOST_PORT}` to `~/.ssh/known_hosts`.
+#### 7.2. Idempotently Update Scoped Block in `~/.ssh/config`
 
-#### 7.2. Add Narrowly Scoped Block to `~/.ssh/config`
-
-Back up `~/.ssh/config` first (if it exists):
 ```bash
-if [ -f "${HOME}/.ssh/config" ]; then
-  cp "${HOME}/.ssh/config" "${STATE_DIR}/ssh_config.bak.$(date +%Y%m%d%H%M%S)"
-fi
-```
+SSH_CONFIG="${HOME}/.ssh/config"
+touch "${SSH_CONFIG}" && chmod 600 "${SSH_CONFIG}"
+cp "${SSH_CONFIG}" "${STATE_DIR}/ssh_config.bak.$(date +%Y%m%d%H%M%S)"
 
-Check for alias conflict before writing: if `grep -iE "^[[:space:]]*Host[[:space:]]+.*\b${SSH_ALIAS}\b" "${HOME}/.ssh/config"` matches an unrelated host, use a non-conflicting alias approved by the student.
+# Replace existing managed block if present, otherwise append cleanly
+TMP_CFG="${WORK_DIR}/ssh_config.new"
+awk -v b="# BEGIN ${SSH_ALIAS} (managed by ac-linux-setup)" \
+    -v e="# END ${SSH_ALIAS} (managed by ac-linux-setup)" '
+  $0 == b { skip=1; next }
+  $0 == e { skip=0; next }
+  !skip { print }
+' "${SSH_CONFIG}" > "${TMP_CFG}"
 
-Append (or update idempotently between `# BEGIN ac-server` / `# END ac-server` markers):
-```ssh-config
-# BEGIN ac-server (managed by ac-linux-setup)
-Host ac-server
+cat >> "${TMP_CFG}" <<EOF
+
+# BEGIN ${SSH_ALIAS} (managed by ac-linux-setup)
+Host ${SSH_ALIAS}
     HostName 127.0.0.1
-    Port 2222
-    User <guest_user>
-    IdentityFile ~/.ssh/id_ed25519_ac_server
+    Port ${SSH_HOST_PORT}
+    User ${GUEST_USER}
+    IdentityFile ${SSH_KEY_PATH}
     IdentitiesOnly yes
     StrictHostKeyChecking yes
-# END ac-server (managed by ac-linux-setup)
-```
-Ensure permissions: `chmod 600 "${HOME}/.ssh/config"`.
+# END ${SSH_ALIAS} (managed by ac-linux-setup)
+EOF
 
-- **Expected outputs:** `ssh -G "${SSH_ALIAS}"` resolves `hostname 127.0.0.1`, `port ${SSH_HOST_PORT}`, `user ${GUEST_USER}`, `identityfile ...`.
-- **Verification commands:**
+chmod 600 "${TMP_CFG}"
+mv -f "${TMP_CFG}" "${SSH_CONFIG}"
+```
+
+#### 7.3. Verify Effective Config, Localhost-Only Binding, and Noninteractive Login
+
 ```bash
 ssh -G "${SSH_ALIAS}" | grep -E '^(hostname|port|user|identityfile|identitiesonly|stricthostkeychecking) '
+lsof -nP -iTCP:"${SSH_HOST_PORT}" -sTCP:LISTEN | grep -q '127\.0\.0\.1'
 ssh -o BatchMode=yes -o ConnectTimeout=10 "${SSH_ALIAS}" true
 ssh -o BatchMode=yes -o ConnectTimeout=10 "${SSH_ALIAS}" 'hostname && id -un && uname -m'
+save_state "SSH_VERIFIED"
 ```
-- **Success criteria:**
-  - `ssh -o BatchMode=yes -o ConnectTimeout=10 "${SSH_ALIAS}" true` exits `0`.
-  - Guest reports expected hostname, `${GUEST_USER}`, and `x86_64`.
-  - Port forwarding is bound only to `127.0.0.1` (`lsof -nP -iTCP:"${SSH_HOST_PORT}" -sTCP:LISTEN` shows `127.0.0.1`, not `*`).
-- **Failure conditions:** Connection refused, permission denied (publickey), host key mismatch, or non-localhost bind.
-- **Recovery instructions:** Check VM status, verify `sshd` is active via `utmctl exec`, verify `~/.ssh/config` permissions (`600`), and never weaken `StrictHostKeyChecking`.
+
+- **Success criteria:** Noninteractive SSH exits `0`, guest reports expected hostname, `${GUEST_USER}`, and `x86_64`, host listener is bound strictly to `127.0.0.1`, `state.json` records `SSH_VERIFIED`.
+- **Failure / Recovery:** Check `sshd` via `utmctl exec "${VM_UUID}" --cmd /bin/systemctl status ssh`, check `~/.ssh/config` permissions (`600`), never disable `StrictHostKeyChecking`.
 
 ---
 
 ### Stage 8: `WORKSPACE_VERIFIED` (Mandatory VirtFS `/mnt/utm` + `bindfs` Fallback)
 
 - **Preconditions:** `SSH_VERIFIED` passed.
-- **Student approval required:** No (already approved in `PLAN_APPROVED`).
-- **Exact operations:**
+- **Student approval required:** No.
+- **Exact operations:** Run root-level mount configuration via `utmctl exec` (no `NOPASSWD:ALL` needed on the student user!), and run all normal-user read/write tests via `ssh "${SSH_ALIAS}"` without `sudo`.
 
-#### 8.1. Verify Kernel 9p Support and Guard Unmounted `/mnt/utm`
+#### 8.1. Verify Kernel 9p Support, Guard `/mnt/utm`, and Try Direct 9p Mount
 
 ```bash
-ssh -o BatchMode=yes "${SSH_ALIAS}" '
-  set -euo pipefail
-  sudo modprobe 9p 9pnet_virtio || true
-  grep -q 9p /proc/filesystems
-  sudo mkdir -p /mnt/utm
-  # Prevent accidental writes into /mnt/utm if unmounted
-  if ! mountpoint -q /mnt/utm; then
-    sudo chmod 0555 /mnt/utm
-  fi
-'
+UTMCTL="/Applications/UTM.app/Contents/MacOS/utmctl"
+
+"${UTMCTL}" exec "${VM_UUID}" --input --cmd /bin/bash -s <<'EOF'
+set -euo pipefail
+modprobe 9p 9pnet_virtio || true
+grep -q 9p /proc/filesystems
+mkdir -p /mnt/utm
+if ! mountpoint -q /mnt/utm; then
+  chmod 0555 /mnt/utm
+fi
+cp /etc/fstab "/etc/fstab.bak.$(date +%Y%m%d%H%M%S)"
+if ! grep -Eq '^[[:space:]]*share[[:space:]]+/mnt/utm[[:space:]]+9p' /etc/fstab; then
+  echo 'share /mnt/utm 9p trans=virtio,version=9p2000.L,rw,_netdev,nofail,auto 0 0' >> /etc/fstab
+fi
+systemctl daemon-reload
+mount /mnt/utm || mount -a
+mountpoint -q /mnt/utm
+EOF
 ```
 
-#### 8.2. Back Up `/etc/fstab` and Try Direct 9p Mount First
+#### 8.2. Test Normal-User Write Access; Apply `bindfs` Fallback If Blocked
 
-Inspect existing `/etc/fstab` and mounts; back up `/etc/fstab` once before editing:
-```bash
-ssh -o BatchMode=yes "${SSH_ALIAS}" '
-  set -euo pipefail
-  sudo cp /etc/fstab "/etc/fstab.bak.$(date +%Y%m%d%H%M%S)"
-  if ! grep -Eq "^[[:space:]]*share[[:space:]]+/mnt/utm[[:space:]]+9p" /etc/fstab; then
-    echo "share /mnt/utm 9p trans=virtio,version=9p2000.L,rw,_netdev,nofail,auto 0 0" | sudo tee -a /etc/fstab >/dev/null
-  fi
-  sudo systemctl daemon-reload
-  sudo mount /mnt/utm || sudo mount -a
-  mountpoint -q /mnt/utm
-'
-```
-
-#### 8.3. Test Normal-User Read/Write (Without `sudo`)
-
-Generate a unique temporary filename `PROBE=".ac_setup_probe_$(date +%s)_$$.tmp"`:
 ```bash
 PROBE=".ac_setup_probe_$(date +%s)_$$.tmp"
-DIRECT_WRITE_OK=0
-if ssh -o BatchMode=yes "${SSH_ALIAS}" "echo guest-write-ok > '/mnt/utm/${PROBE}' && cat '/mnt/utm/${PROBE}' && rm -f '/mnt/utm/${PROBE}'"; then
-  DIRECT_WRITE_OK=1
+MOUNT_MODE="9p-direct"
+
+if ! ssh -o BatchMode=yes "${SSH_ALIAS}" "echo guest-write-ok > '/mnt/utm/${PROBE}' && rm -f '/mnt/utm/${PROBE}'"; then
+  MOUNT_MODE="9p-bindfs"
+  "${UTMCTL}" exec "${VM_UUID}" --input --cmd /bin/bash -s -- "${GUEST_USER}" <<'EOF'
+set -euo pipefail
+GUEST_USER="$1"
+GUEST_UID="$(id -u "${GUEST_USER}")"
+GUEST_GID="$(id -g "${GUEST_USER}")"
+RAW_UID="$(stat -c '%u' /mnt/utm)"
+RAW_GID="$(stat -c '%g' /mnt/utm)"
+
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y bindfs
+
+umount /mnt/utm
+mkdir -p /mnt/utm-raw /mnt/utm
+chmod 0555 /mnt/utm-raw /mnt/utm
+
+# Enable user_allow_other in /etc/fuse.conf
+if grep -qE '^#?[[:space:]]*user_allow_other' /etc/fuse.conf; then
+  sed -i 's/^#\?[[:space:]]*user_allow_other/user_allow_other/' /etc/fuse.conf
+else
+  echo 'user_allow_other' >> /etc/fuse.conf
+fi
+
+# Atomically replace any previous /mnt/utm or /mnt/utm-raw entries (idempotent, no duplicates)
+cp /etc/fstab "/etc/fstab.bak.bindfs.$(date +%Y%m%d%H%M%S)"
+awk '!/^[[:space:]]*(share[[:space:]]+\/mnt\/utm|\/mnt\/utm-raw[[:space:]]+\/mnt\/utm)/' /etc/fstab > /etc/fstab.new
+cat >> /etc/fstab.new <<FSTAB
+share /mnt/utm-raw 9p trans=virtio,version=9p2000.L,rw,_netdev,nofail,auto 0 0
+/mnt/utm-raw /mnt/utm fuse.bindfs map=${RAW_UID}/${GUEST_UID}:@${RAW_GID}/@${GUEST_GID},allow_other,nofail,x-systemd.requires-mounts-for=/mnt/utm-raw 0 0
+FSTAB
+mv -f /etc/fstab.new /etc/fstab
+
+systemctl daemon-reload
+mount /mnt/utm-raw
+mount /mnt/utm
+mountpoint -q /mnt/utm-raw
+mountpoint -q /mnt/utm
+EOF
 fi
 ```
 
-#### 8.4. Documented `bindfs` Fallback (If Direct 9p Blocks Normal-User Writes)
+#### 8.3. Mandatory Bidirectional & Normal-User Workspace Verification
 
-Do **not** assume `uid=1000,gid=1000` works on Linux 9p (the `9p2000.L` protocol ignores `uid=`/`gid=` mount options for ownership mapping on many kernels). Do **not** use `chmod 777` or `chown -R` over student files.
-
-If `DIRECT_WRITE_OK` is `0`:
-1. Install `bindfs` (`sudo apt-get update && sudo apt-get install -y bindfs`).
-2. Inspect actual UID/GID of the guest user (`id -u`, `id -g`) and the raw 9p mount (`stat -c '%u %g' /mnt/utm`).
-3. Unmount `/mnt/utm`, create `/mnt/utm-raw` (`chmod 0555` while unmounted), ensure `/etc/fuse.conf` has `user_allow_other` uncommented, and configure `/etc/fstab` with explicit systemd mount ordering:
-
-```fstab
-# Raw UTM VirtFS/9p share
-share /mnt/utm-raw 9p trans=virtio,version=9p2000.L,rw,_netdev,nofail,auto 0 0
-# Permission-mapped workspace for ordinary student account
-/mnt/utm-raw /mnt/utm fuse.bindfs map=<RAW_UID>/<GUEST_UID>:@<RAW_GID>/@<GUEST_GID>,allow_other,nofail,x-systemd.requires-mounts-for=/mnt/utm-raw 0 0
-```
-*(Replace `<RAW_UID>`, `<RAW_GID>`, `<GUEST_UID>`, `<GUEST_GID>` with the actual detected numeric IDs. Remove the earlier direct `share /mnt/utm 9p ...` line before adding these two lines so there are no duplicate entries.)*
-
-4. Reload systemd and mount both:
 ```bash
-sudo systemctl daemon-reload
-sudo mount /mnt/utm-raw
-sudo mount /mnt/utm
+GUEST_PROBE=".ac_guest_probe_$(date +%s)_$$.tmp"
+HOST_PROBE=".ac_host_probe_$(date +%s)_$$.tmp"
+
+# 1. Confirm mount type and backing source
+ssh -o BatchMode=yes "${SSH_ALIAS}" 'findmnt -T /mnt/utm'
+
+# 2. Guest -> Host (ordinary user, no sudo)
+ssh -o BatchMode=yes "${SSH_ALIAS}" "printf 'from-ubuntu\n' > '/mnt/utm/${GUEST_PROBE}'"
+grep -qx 'from-ubuntu' "${SHARED_DIR}/${GUEST_PROBE}"
+
+# 3. Host -> Guest
+printf 'from-macos\n' > "${SHARED_DIR}/${HOST_PROBE}"
+ssh -o BatchMode=yes "${SSH_ALIAS}" "grep -qx 'from-macos' '/mnt/utm/${HOST_PROBE}'"
+
+# 4. Modify & delete from Ubuntu without sudo
+ssh -o BatchMode=yes "${SSH_ALIAS}" "printf 'updated\n' >> '/mnt/utm/${HOST_PROBE}'"
+grep -qx 'updated' "${SHARED_DIR}/${HOST_PROBE}"
+ssh -o BatchMode=yes "${SSH_ALIAS}" "rm -f '/mnt/utm/${GUEST_PROBE}' '/mnt/utm/${HOST_PROBE}'"
+test ! -e "${SHARED_DIR}/${GUEST_PROBE}" && test ! -e "${SHARED_DIR}/${HOST_PROBE}"
+
+save_state "WORKSPACE_VERIFIED" "mount_mode=${MOUNT_MODE}"
 ```
 
-#### 8.5. Mandatory 9-Point Shared Workspace Verification
-
-Execute **all** checks (using uniquely named probe files and removing **only** those probe files afterward):
-1. `findmnt -T /mnt/utm` confirms `9p` (direct) or `fuse.bindfs` backed by `9p` at `/mnt/utm-raw`.
-2. **Guest -> Host:** Create `guest_probe` from Ubuntu as the ordinary student user (no `sudo`) -> verify it exists on macOS at `"${SHARED_DIR}/${GUEST_PROBE}"` with matching content.
-3. **Host -> Guest:** Create `host_probe` on macOS at `"${SHARED_DIR}/${HOST_PROBE}"` -> verify it is visible and readable inside Ubuntu at `/mnt/utm/${HOST_PROBE}`.
-4. **Modify & Delete:** Append to `host_probe` from Ubuntu without `sudo`, verify updated content on macOS, then delete both temporary probe files.
-5. **Existing files preserved:** Confirm pre-existing file count/listing in `"${SHARED_DIR}"` is untouched.
-6. *(Check #8: Post-reboot persistence is verified in `REBOOT_VERIFIED`; Check #9: Assembly compile & execute in `/mnt/utm` is verified in `TOOLCHAIN_VERIFIED`.)*
-
-- **Success criteria:** All workspace checks pass without `sudo` and without `chmod 777` / `chown -R`.
-- **Failure conditions:** `/mnt/utm` not mounted, host/guest mismatch, normal user cannot write/modify/delete, or `noexec` blocks execution without resolution.
-- **Recovery instructions:** Check UTM `directory share mode` (`VirtFS`) and `registry` (`update registry`), check `dmesg | grep -i 9p`, verify `fuse` and `user_allow_other` if using `bindfs`. Never declare the environment ready if `/mnt/utm` fails.
+- **Success criteria:** All checks pass without `sudo`, `chmod 777`, or `chown -R`; pre-existing files in `"${SHARED_DIR}"` untouched; `state.json` records `WORKSPACE_VERIFIED`.
+- **Failure / Recovery:** Check UTM `directory share mode` (`VirtFS`) and `registry`, check `dmesg | grep -i 9p` and `/etc/fuse.conf`. Never declare ready if `/mnt/utm` fails.
 
 ---
 
 ### Stage 9: `TOOLCHAIN_VERIFIED` (Assembly Toolchain & Course-Specific Files)
 
 - **Preconditions:** `WORKSPACE_VERIFIED` passed.
-- **Student approval required:** No (already approved in `PLAN_APPROVED`).
+- **Student approval required:** No.
 - **Exact operations:**
 
-#### 9.1. Verify/Install Base Assembly Toolchain
-
 ```bash
+UTMCTL="/Applications/UTM.app/Contents/MacOS/utmctl"
+
+# Ensure base toolchain packages are present (using utmctl exec if any are missing)
+"${UTMCTL}" exec "${VM_UUID}" --input --cmd /bin/bash -s <<'EOF'
+set -euo pipefail
+dpkg -s nasm gcc libc6-dev binutils >/dev/null 2>&1 || {
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y nasm gcc libc6-dev binutils
+}
+EOF
+
+# Verify architecture, tools, and compile+execute minimal x86_64 assembly in /mnt/utm as ordinary user
 ssh -o BatchMode=yes "${SSH_ALIAS}" '
   set -euo pipefail
-  dpkg -s nasm gcc libc6-dev binutils >/dev/null 2>&1 || {
-    sudo apt-get update
-    sudo apt-get install -y nasm gcc libc6-dev binutils
-  }
-  uname -m
-  dpkg --print-architecture
+  test "$(uname -m)" = "x86_64"
+  test "$(dpkg --print-architecture)" = "amd64"
   nasm -v
   gcc --version | head -n 1
   ld --version | head -n 1
-'
-```
 
-#### 9.2. Compile and Execute a Minimal x86_64 Assembly Program (Inside `/mnt/utm`)
-
-Create a unique temporary assembly test inside `/mnt/utm` (verifying both the toolchain and execution from the shared workspace), then clean up only the test files:
-
-```bash
-ssh -o BatchMode=yes "${SSH_ALIAS}" '
-  set -euo pipefail
   TDIR="/mnt/utm/.ac_asm_test_$$"
   mkdir -p "${TDIR}"
   trap "rm -rf \"${TDIR}\"" EXIT
 
-  cat << "EOF" > "${TDIR}/hello.asm"
+  cat > "${TDIR}/hello.asm" << "ASM"
 global _start
 section .data
     msg db "AC-x86_64-OK", 10
@@ -875,7 +1001,7 @@ _start:
     mov rax, 60
     xor rdi, rdi
     syscall
-EOF
+ASM
 
   nasm -f elf64 "${TDIR}/hello.asm" -o "${TDIR}/hello.o"
   ld "${TDIR}/hello.o" -o "${TDIR}/hello"
@@ -884,22 +1010,12 @@ EOF
   test "${OUT}" = "AC-x86_64-OK"
   echo "ASM_EXEC_FROM_WORKSPACE=${OUT}"
 '
+
+save_state "TOOLCHAIN_VERIFIED"
 ```
 
-> **If executing binaries directly on `/mnt/utm` fails due to `noexec` or 9p execute-bit limitations:**
-> - Inspect `findmnt -no OPTIONS /mnt/utm` (check for `noexec`).
-> - If `bindfs` is used, ensure `exec` is enabled (not `noexec`) and test again.
-> - If the underlying macOS filesystem/9p layer prevents direct execution from `/mnt/utm`, clearly document this to the student in Hungarian and verify execution in `~/ac-bin` (or `/tmp`) as the documented build/run target while keeping source files in `/mnt/utm`.
-
-#### 9.3. Course-Specific Files (`libio.a`, `io.inc`, `nlink`, `actest`)
-
-- These university-specific files are **NOT** present in `Linux-x86-Dokumentacio-Mac`.
-- **If the student supplied authorized local files during `USER_INPUT`:** Copy them via `scp` or into `"${SHARED_DIR}"` (or `/usr/local/bin` / `~/ac-tools` as instructed by the student), verify `file` shows `ELF 64-bit LSB ... x86-64`, and mark **Complete course-specific toolchain ready**.
-- **If the student did not supply them:** Clearly record in the final report that the **Base Linux development environment is ready**, while the **course-specific tools (`libio.a`, `io.inc`, `nlink`, `actest`) still need to be obtained from the official university course portal / lab instructor**.
-
-- **Success criteria:** `uname -m` == `x86_64`, `dpkg --print-architecture` == `amd64`, NASM + `ld` assemble/link 64-bit ELF, executable runs and prints `AC-x86_64-OK`.
-- **Failure conditions:** Wrong architecture (`aarch64`), missing packages, assemble/link/exec error.
-- **Recovery instructions:** Check `apt` sources/network, verify VM `architecture` is `x86_64`, re-run package install.
+- **Execution caveat:** If `findmnt -no OPTIONS /mnt/utm` shows `noexec` or 9p prevents direct execution from `/mnt/utm`, document this clearly in Hungarian and verify execution in `~/ac-bin` while keeping source files in `/mnt/utm`.
+- **Course-specific files (`libio.a`, `io.inc`, `nlink`, `actest`):** Not included in this repository. Only install if the student provided authorized local files during `USER_INPUT` (verify `file` reports `ELF 64-bit LSB ... x86-64`). Otherwise clearly distinguish **Base Linux development environment ready** vs. **Course-specific files pending**.
 
 ---
 
@@ -907,104 +1023,106 @@ EOF
 
 - **Preconditions:** `TOOLCHAIN_VERIFIED` passed.
 - **Student approval required:** No.
-- **Exact operations:** Perform a complete guest reboot and re-verify SSH, `/mnt/utm` persistence, bidirectional read/write, and assembly execution.
+- **Exact operations:**
 
 ```bash
-# Request clean guest reboot
-ssh -o BatchMode=yes "${SSH_ALIAS}" 'sudo reboot' || true
+UTMCTL="/Applications/UTM.app/Contents/MacOS/utmctl"
+
+# Trigger clean reboot inside guest
+"${UTMCTL}" exec "${VM_UUID}" --cmd /sbin/reboot || true
 
 # Wait for SSH to drop, then wait up to 5 minutes for it to return
-sleep 10
+sleep 12
+REBOOT_SSH_OK=0
 for i in $(seq 1 60); do
   if ssh -o BatchMode=yes -o ConnectTimeout=5 "${SSH_ALIAS}" true 2>/dev/null; then
+    REBOOT_SSH_OK=1
     break
   fi
   sleep 5
 done
+test "${REBOOT_SSH_OK}" -eq 1
 
-# Re-verify mount, normal-user write/read, and x86_64 architecture after reboot
+# Re-verify architecture, persistent mount(s), normal-user bidirectional write, and nasm
 REBOOT_PROBE=".ac_reboot_probe_$(date +%s)_$$.tmp"
 ssh -o BatchMode=yes "${SSH_ALIAS}" "
   set -euo pipefail
   test \"\$(uname -m)\" = 'x86_64'
   mountpoint -q /mnt/utm
-  echo 'reboot-ok' > '/mnt/utm/${REBOOT_PROBE}'
+  if [ '${MOUNT_MODE}' = '9p-bindfs' ]; then
+    mountpoint -q /mnt/utm-raw
+  fi
+  printf 'reboot-ok\n' > '/mnt/utm/${REBOOT_PROBE}'
+  command -v nasm gcc ld >/dev/null
 "
 grep -qx 'reboot-ok' "${SHARED_DIR}/${REBOOT_PROBE}"
 ssh -o BatchMode=yes "${SSH_ALIAS}" "rm -f '/mnt/utm/${REBOOT_PROBE}'"
+
+save_state "REBOOT_VERIFIED"
 ```
 
-- **Expected outputs:** VM reboots cleanly, SSH reconnects without prompts, `/mnt/utm` (and `/mnt/utm-raw` if using `bindfs`) is automatically mounted, and normal-user writes persist across macOS and Ubuntu.
-- **Success criteria:** All post-reboot checks exit `0`.
-- **Failure conditions:** VM hangs on reboot, SSH does not come back, or `/mnt/utm` is not mounted automatically.
-- **Recovery instructions:** Check `/etc/fstab` syntax (`sudo findmnt --verify`), check `systemctl status mnt-utm.mount` and `journalctl -b -u mnt-utm.mount`, fix, and re-run `REBOOT_VERIFIED`.
+- **Success criteria:** VM reboots cleanly, SSH reconnects without prompts, `/mnt/utm` (and `/mnt/utm-raw` if `bindfs`) auto-mounts, normal-user writes persist, `state.json` records `REBOOT_VERIFIED`.
+- **Failure / Recovery:** Inspect `findmnt --verify` and `journalctl -b -u mnt-utm.mount` via `utmctl exec`, fix `/etc/fstab`, and re-run `REBOOT_VERIFIED`.
 
 ---
 
-### Stage 11: `COMPLETE` (Optional VS Code Integration, Cleanup, and Hungarian Handoff)
+### Stage 11: `COMPLETE` (Optional VS Code, Cleanup, Checklist, and Hungarian Handoff)
 
 - **Preconditions:** `REBOOT_VERIFIED` passed.
-- **Student approval required:** Only if VS Code displays a first-time trust or remote-platform confirmation dialog.
+- **Student approval required:** Only for first-time VS Code Remote-SSH platform/trust dialogs if VS Code is enabled.
 
-#### 11.1. Optional VS Code Remote - SSH Setup (Only If Approved)
+#### 11.1. Optional VS Code Remote-SSH Setup (Only If Approved)
 
 ```bash
-CODE_BIN="$(command -v code || echo /Applications/Visual\ Studio\ Code.app/Contents/Resources/app/bin/code)"
+CODE_BIN="$(command -v code || echo '/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code')"
 if [ "${VSCODE_REQUESTED}" = "true" ] && [ -x "${CODE_BIN}" ]; then
   "${CODE_BIN}" --install-extension ms-vscode-remote.remote-ssh
-  # Open the remote workspace at /mnt/utm using the verified SSH alias
   "${CODE_BIN}" --folder-uri "vscode-remote://ssh-remote+${SSH_ALIAS}/mnt/utm"
 fi
 ```
-- Never overwrite VS Code `settings.json` or unrelated extensions.
-- Explain to the student in Hungarian that VS Code may ask to confirm the remote platform (**Linux**) and **Trust the authors of the files in this folder** on first open.
-- **Failure of optional VS Code integration does NOT invalidate an otherwise verified terminal-based environment** — report the VS Code issue separately and still provide the CLI command.
+*(Never overwrite VS Code settings/extensions. Optional VS Code failure does **not** invalidate a verified terminal environment.)*
 
 #### 11.2. Safe Cleanup of Temporary Artifacts
 
-Remove **only** temporary installation artifacts that are no longer needed:
-- Temporary repository clone directory (`ac-docs.*`)
-- Temporary working directory (`${WORK_DIR}`: `seed.iso`, `vmlinuz`, `initrd`, temporary `.applescript` files, downloaded `UTM.dmg`, downloaded ISO inside `${WORK_DIR}`)
+Remove **only** temporary directories created during this setup:
+- Temporary repository clone (`ac-docs.*`)
+- `${WORK_DIR}` (contains `seed.iso`, `vmlinuz`, `initrd`, temporary `.applescript` files, downloaded `UTM.dmg`, and downloaded ISO)
 
-**NEVER remove:**
-- The installed UTM virtual machine or its virtual disk
-- The student's shared directory or any files inside it
-- `~/.ssh/id_ed25519_ac_server`, `~/.ssh/config`, or `~/.ssh/known_hosts`
-- `${STATE_FILE}` (retained for safe future verification/repair/idempotency)
+**NEVER remove:** the installed UTM VM/disk, `"${SHARED_DIR}"` or its contents, `~/.ssh/id_ed25519_ac_server`, `~/.ssh/config`, `~/.ssh/known_hosts`, or `${STATE_FILE}`.
+
+```bash
+rm -rf "${WORK_DIR}"
+save_state "COMPLETE"
+```
 
 #### 11.3. Final Mandatory Acceptance Checklist
 
-Before declaring success, verify every single item is **PASS**:
-
-- [ ] UTM installed, signed, and operational
+Confirm every item is **PASS** before reporting success:
+- [ ] UTM installed, code-signed, and operational
 - [ ] VM uses QEMU backend with `x86_64` architecture
-- [ ] Ubuntu Server 24.04 LTS (`amd64`) installed unattended
-- [ ] VM boots cleanly from installed virtual disk (installer ISOs & temporary kernel args removed)
-- [ ] Noninteractive SSH connection (`ssh -o BatchMode=yes ac-server true`) succeeds
+- [ ] Ubuntu Server 24.04.5 LTS (`amd64`) installed unattended
+- [ ] VM boots cleanly from installed virtual disk (ISOs & temp kernel args removed)
+- [ ] Noninteractive SSH (`ssh -o BatchMode=yes <alias> true`) succeeds
 - [ ] SSH port forwarding bound strictly to `127.0.0.1`
-- [ ] Correct student Ubuntu account active
+- [ ] Correct student account active with key-only SSH and no permanent `NOPASSWD:ALL`
 - [ ] `/mnt/utm` mounted via VirtFS/9p (or 9p + `bindfs`)
 - [ ] Bidirectional file visibility verified between macOS and `/mnt/utm`
-- [ ] Normal-user write/modify/delete access verified without `sudo`
-- [ ] Mounting persists across a full VM reboot
-- [ ] `nasm`, `gcc`, `libc6-dev`, and `binutils` installed and verified
+- [ ] Normal-user write/modify/delete verified without `sudo`
+- [ ] Mounting persists across full VM reboot
+- [ ] `nasm`, `gcc`, `libc6-dev`, `binutils` installed and verified
 - [ ] Minimal `x86_64` assembly program assembled, linked, and executed successfully
 - [ ] Course-specific tools (`libio.a`, `io.inc`, `nlink`, `actest`) verified **or** explicitly reported as pending
-- [ ] Optional VS Code Remote-SSH configured (if requested) **or** skipped
+- [ ] Optional VS Code Remote-SSH configured (if approved) **or** skipped
 - [ ] Pre-existing student files preserved untouched
 
-#### 11.4. Concise Hungarian Completion Report Template
+#### 11.4. Concise Hungarian Completion Report
 
-Present the final summary to the student in Hungarian containing:
-1. **Állapot:** Alap Linux + x86_64 Assembly fejlesztői környezet kész (és külön jelezve, ha a tantárgyi fájlok — `libio.a`, `io.inc`, `nlink`, `actest` — még hiányoznak).
-2. **VM indítása:** `/Applications/UTM.app/Contents/MacOS/utmctl start "<VM_NAME>"` (vagy az UTM alkalmazásban a Play gomb).
-3. **VM biztonságos leállítása:** `ssh <SSH_ALIAS> "sudo poweroff"` (vagy `/Applications/UTM.app/Contents/MacOS/utmctl stop "<VM_NAME>" --request`).
+Deliver a concise Hungarian summary to the student including:
+1. **Állapot:** Alap Linux + x86_64 Assembly környezet kész (és külön jelezve, ha a tantárgyi fájlok — `libio.a`, `io.inc`, `nlink`, `actest` — még hiányoznak).
+2. **VM indítása:** `/Applications/UTM.app/Contents/MacOS/utmctl start "<VM_NAME>"` (vagy UTM Play gomb).
+3. **VM biztonságos leállítása:** `/Applications/UTM.app/Contents/MacOS/utmctl stop "<VM_NAME>" --request` (vagy Ubuntu-n belül `sudo poweroff`).
 4. **SSH csatlakozás:** `ssh <SSH_ALIAS>`
-5. **Megosztott munkakönyvtár:** Ubuntu-ban `/mnt/utm` $\leftrightarrow$ macOS-en `<SHARED_DIR>`.
+5. **Megosztott munkakönyvtár:** Ubuntu `/mnt/utm` ↔ macOS `<SHARED_DIR>`.
 6. **VS Code megnyitása (ha be lett állítva):** `code --folder-uri "vscode-remote://ssh-remote+<SSH_ALIAS>/mnt/utm"`
-7. **Telepített eszközök listája** és **hiányzó opcionális / tantárgyi komponensek**.
-8. **Hasznos hibaelhárító parancsok:**
-   - VM állapot: `/Applications/UTM.app/Contents/MacOS/utmctl status "<VM_NAME>"`
-   - SSH teszt: `ssh -v <SSH_ALIAS> true`
-   - Mount ellenőrzés: `ssh <SSH_ALIAS> "findmnt -T /mnt/utm"`
-   - Architektúra ellenőrzés: `ssh <SSH_ALIAS> "uname -m"`
+7. **Telepített eszközök** és **hiányzó opcionális / tantárgyi komponensek**.
+8. **Hibaelhárító parancsok:** `utmctl status "<VM_NAME>"`, `ssh -v <SSH_ALIAS> true`, `ssh <SSH_ALIAS> "findmnt -T /mnt/utm"`, `ssh <SSH_ALIAS> "uname -m"`.
