@@ -66,7 +66,7 @@ All operations **MUST** use terminal commands or supported programmatic interfac
 | `sdef /Applications/UTM.app` failing without full Xcode | **Verified locally** | macOS Command Line Tools lacks full `sdef`; always read `/Applications/UTM.app/Contents/Resources/UTM.sdef` directly. |
 | UTM signature verification (`codesign`, `spctl`) | **Verified locally** | Confirmed `Notarized Developer ID` on `/Applications/UTM.app`. |
 | Ubuntu 24.04.5 LTS `SHA256SUMS` & GPG key `D94AA3F0EFE21092` | **Live-verified** | `ubuntu-24.04.5-live-server-amd64.iso` SHA-256: `97f3d7ffb032c3eb3b23d2c8be9cc76e60c2c1f2c0146ba5ba9fe01cafae0fd8`. |
-| Pure-Python 3 stdlib SHA-512-crypt (`$6$`) hash generator | **Verified locally** | Exact byte-for-byte match against Ulrich Drepper's official glibc SHA-512-crypt test vectors (works without `/usr/bin/openssl passwd -6` or removed Python `crypt`). |
+| Password provisioning (`identity.password: "!"` locked default or established `openssl@3` / `mkpasswd`) | **Verified locally** | Avoids custom crypto and macOS LibreSSL `-6` / Python `crypt` limitations; SSH uses public-key auth and root setup uses `utmctl exec` (zero `NOPASSWD:ALL`). |
 | AppleScript & Bash & YAML syntax (`osacompile`, `bash -n`, `ruby -ryaml`) | **Syntax-validated** | Compiles cleanly against UTM 4.7.5; not yet executed end-to-end on a live VM. |
 | Live QEMU direct-kernel boot (`uefi:true` + `file urls` + `casper` CD-ROM + `CIDATA`) | **Runtime-untested** | Documented in UTM Swift source and Ubuntu Subiquity; must be verified in a controlled real-machine test. |
 | Live Subiquity Autoinstall → `shutdown: poweroff` → disk boot → `utmctl exec` → 9p/`bindfs` reboot persistence | **Runtime-untested** | Requires controlled real-machine testing on Apple Silicon. |
@@ -83,58 +83,74 @@ DISCOVERY -> USER_INPUT -> PLAN_APPROVED -> HOST_PREPARED -> VM_CREATED
   -> TOOLCHAIN_VERIFIED -> REBOOT_VERIFIED -> COMPLETE
 ```
 
-### 3.1. Persistent State Helper (Executable, Atomic, Non-Sensitive)
+### 3.1. Persistent State Helper (Per-Installation, Atomic, Locked, Corruption-Safe)
 
-State lives at `${HOME}/.local/state/ac-linux-setup/state.json` (created only **after** `PLAN_APPROVED`; never store passwords or private keys). Source this helper once `PLAN_APPROVED` passes and call `save_state` at the end of every mutating stage:
+Each installation uses a unique state file `${STATE_DIR}/install-${INSTALL_ID}.json` (created only **after** `PLAN_APPROVED`; never store passwords or private keys). Source this helper once `PLAN_APPROVED` passes and call `save_state` **only after** a stage's verification assertions pass:
 
 ```bash
 STATE_DIR="${HOME}/.local/state/ac-linux-setup"
-STATE_FILE="${STATE_DIR}/state.json"
 LOG_DIR="${STATE_DIR}/logs"
+INSTALL_ID="${INSTALL_ID:-$(uuidgen | tr '[:upper:]' '[:lower:]')}"
+STATE_FILE="${STATE_DIR}/install-${INSTALL_ID}.json"
 
 save_state() {
+  set -euo pipefail
   local stage="$1"
+  shift
   mkdir -p "${STATE_DIR}" "${LOG_DIR}"
   chmod 700 "${STATE_DIR}"
-  local tmp_state="${STATE_FILE}.tmp.$$"
-  /usr/bin/ruby -rjson -e '
-    path = ARGV[0]
-    data = File.exist?(path) ? (JSON.parse(File.read(path)) rescue {}) : {}
-    data["current_stage"] = ARGV[1]
+
+  # Concurrency protection via atomic mkdir lock (bounded 10s wait)
+  local lock_dir="${STATE_DIR}/.lock"
+  local locked=0
+  for _ in $(seq 1 50); do
+    if mkdir "${lock_dir}" 2>/dev/null; then
+      locked=1
+      break
+    fi
+    sleep 0.2
+  done
+  if [ "${locked}" -ne 1 ]; then
+    echo "ERROR: Could not acquire state lock ${lock_dir}" >&2
+    return 1
+  fi
+  trap 'rmdir "${lock_dir}" 2>/dev/null || true' RETURN
+
+  # Deterministic temp file (never glob stale temp files)
+  local tmp_file
+  tmp_file="$(mktemp "${STATE_FILE}.tmp.XXXXXX")"
+  chmod 600 "${tmp_file}"
+
+  /usr/bin/ruby -rjson -rtime -e '
+    state_path, tmp_path, stage, install_id = ARGV[0], ARGV[1], ARGV[2], ARGV[3]
+    data = {}
+    if File.exist?(state_path)
+      begin
+        data = JSON.parse(File.read(state_path))
+        raise JSON::ParserError, "root is not an object" unless data.is_a?(Hash)
+      rescue JSON::ParserError => e
+        backup = "#{state_path}.corrupt.#{Time.now.utc.strftime("%Y%m%dT%H%M%SZ")}"
+        File.rename(state_path, backup)
+        abort "ERROR: Corrupt state file backed up to #{backup}: #{e.message}"
+      end
+    end
+    data["install_id"] = install_id
+    data["current_stage"] = stage
     data["updated_at"] = Time.now.utc.iso8601
-    ARGV[2..].each do |kv|
+    ARGV[4..].each do |kv|
       k, v = kv.split("=", 2)
       data[k] = v if k && !k.empty?
     end
-    File.write(ARGV[0] + ".tmp." + $$.to_s, JSON.pretty_generate(data) + "\n")
-  ' "${STATE_FILE}" "${stage}" "${@:2}" 2>/dev/null || {
-    # Fallback using python3 if ruby is unavailable
-    python3 - "${STATE_FILE}" "${stage}" "${@:2}" <<'PY'
-import json, os, sys, datetime
-path, stage, pairs = sys.argv[1], sys.argv[2], sys.argv[3:]
-data = {}
-if os.path.exists(path):
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception:
-        data = {}
-data["current_stage"] = stage
-data["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
-for kv in pairs:
-    if "=" in kv:
-        k, v = kv.split("=", 1)
-        data[k] = v
-tmp = f"{path}.tmp.{os.getpid()}"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump(data, f, indent=2)
-    f.write("\n")
-PY
+    File.open(tmp_path, "w", 0600) do |f|
+      f.write(JSON.pretty_generate(data) + "\n")
+      f.fsync
+    end
+  ' "${STATE_FILE}" "${tmp_file}" "${stage}" "${INSTALL_ID}" "$@" || {
+    rm -f "${tmp_file}"
+    return 1
   }
-  # Atomically move whichever temp file was written
-  for f in "${STATE_FILE}.tmp."*; do
-    [ -f "$f" ] && chmod 600 "$f" && mv -f "$f" "${STATE_FILE}" && break
-  done
+
+  mv -f "${tmp_file}" "${STATE_FILE}"
 }
 ```
 
@@ -371,90 +387,33 @@ chmod 600 "${SSH_KEY_PATH}"
 chmod 644 "${SSH_KEY_PATH}.pub"
 ```
 
-#### 4.5. Generate Local Ubuntu Password Hash Safely (Interactive `/dev/tty`, Zero Plaintext Exposure)
+#### 4.5. Password Provisioning (Established Tools or Locked Default — Zero Custom Crypto)
 
-macOS `/usr/bin/openssl` (LibreSSL) does **not** support `openssl passwd -6`, and Python 3.13+ removed `crypt`. Generate a standard glibc `$6$` SHA-512-crypt hash interactively on `/dev/tty` into a `0600` file so the AI never sees the plaintext password and the VM never needs `NOPASSWD:ALL`:
+macOS `/usr/bin/openssl` (LibreSSL) does not support `openssl passwd -6`, and Python 3.13+ removed `crypt`. Avoid hand-rolled cryptography:
+- **If an established hash generator is already installed** (Homebrew `openssl@3` or `mkpasswd`), optionally prompt the student interactively on `/dev/tty` into a `0600` temp file (`${PW_HASH_FILE}`).
+- **Default (zero extra dependencies):** Set `identity.password: "!"` (standard `shadow(5)` locked password). SSH uses public-key authentication (`allow-pw: false`), setup uses `utmctl exec` for root tasks (zero `NOPASSWD:ALL`), and the student can set a local `sudo`/console password afterward using Ubuntu's native `passwd`.
 
 ```bash
+set -euo pipefail
 PW_HASH_FILE="${WORK_DIR}/pw.hash"
 rm -f "${PW_HASH_FILE}"
 (umask 077; touch "${PW_HASH_FILE}")
 
-if command -v python3 >/dev/null 2>&1; then
-  python3 - "${PW_HASH_FILE}" <<'PY'
-import getpass, hashlib, secrets, sys
-
-B64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-
-def sha512_crypt(password: str, salt: str, rounds: int = 5000) -> str:
-    pw, sb = password.encode("utf-8"), salt[:16].encode("utf-8")
-    plen, slen = len(pw), len(sb)
-    b = hashlib.sha512(pw + sb + pw).digest()
-    a_ctx = hashlib.sha512(pw + sb)
-    for _ in range(plen // 64): a_ctx.update(b)
-    a_ctx.update(b[:plen % 64])
-    cnt = plen
-    while cnt > 0:
-        a_ctx.update(b if (cnt & 1) else pw)
-        cnt >>= 1
-    a = a_ctx.digest()
-    dp_ctx = hashlib.sha512()
-    for _ in range(plen): dp_ctx.update(pw)
-    dp = dp_ctx.digest()
-    p = (dp * (plen // 64)) + dp[:plen % 64]
-    ds_ctx = hashlib.sha512()
-    for _ in range(16 + a[0]): ds_ctx.update(sb)
-    ds = ds_ctx.digest()
-    s = (ds * (slen // 64)) + ds[:slen % 64]
-    c = a
-    for i in range(rounds):
-        ctx = hashlib.sha512()
-        ctx.update(p if (i & 1) else c)
-        if i % 3: ctx.update(s)
-        if i % 7: ctx.update(p)
-        ctx.update(c if (i & 1) else p)
-        c = ctx.digest()
-    def enc(b2, b1, b0, n):
-        w = (b2 << 16) | (b1 << 8) | b0
-        return "".join(B64[(w >> (6 * i)) & 0x3f] for i in range(n))
-    order = [
-        (0,21,42),(22,43,1),(44,2,23),(3,24,45),(25,46,4),
-        (47,5,26),(6,27,48),(28,49,7),(50,8,29),(9,30,51),
-        (31,52,10),(53,11,32),(12,33,54),(34,55,13),(56,14,35),
-        (15,36,57),(37,58,16),(59,17,38),(18,39,60),(40,61,19),(62,20,41)
-    ]
-    out = "".join(enc(c[i], c[j], c[k], 4) for i, j, k in order) + enc(0, 0, c[63], 2)
-    return f"$6${salt[:16]}${out}"
-
-while True:
-    p1 = getpass.getpass("Ubuntu jelszó (sudo/konzol használathoz): ")
-    p2 = getpass.getpass("Ubuntu jelszó újra: ")
-    if not p1:
-        print("A jelszó nem lehet üres.", file=sys.stderr)
-        continue
-    if p1 != p2:
-        print("A két jelszó nem egyezik, próbáld újra.", file=sys.stderr)
-        continue
-    break
-
-salt = "".join(secrets.choice(B64) for _ in range(16))
-with open(sys.argv[1], "w", encoding="utf-8") as f:
-    f.write(sha512_crypt(p1, salt) + "\n")
-PY
-elif command -v brew >/dev/null 2>&1 && [ -x "$(brew --prefix openssl@3 2>/dev/null)/bin/openssl" ]; then
-  "$(brew --prefix openssl@3)/bin/openssl" passwd -6 > "${PW_HASH_FILE}"
+if command -v brew >/dev/null 2>&1 && [ -x "$(brew --prefix openssl@3 2>/dev/null)/bin/openssl" ]; then
+  "$(brew --prefix openssl@3)/bin/openssl" passwd -6 < /dev/tty > "${PW_HASH_FILE}"
+  grep -q '^\$6\$' "${PW_HASH_FILE}"
 elif command -v mkpasswd >/dev/null 2>&1; then
-  mkpasswd --method=SHA-512 > "${PW_HASH_FILE}"
+  mkpasswd --method=SHA-512 < /dev/tty > "${PW_HASH_FILE}"
+  grep -q '^\$6\$' "${PW_HASH_FILE}"
 else
-  echo "ERROR: Neither python3, Homebrew openssl@3, nor mkpasswd is available to generate a SHA-512 password hash." >&2
-  exit 1
+  printf '!\n' > "${PW_HASH_FILE}"
 fi
-grep -q '^\$6\$' "${PW_HASH_FILE}"
 ```
 
 #### 4.6. Extract Kernel/Initrd, Generate & Validate Subiquity `user-data`, and Build `CIDATA` Seed ISO
 
 ```bash
+set -euo pipefail
 ISO_MNT="${WORK_DIR}/ubuntu-iso-mnt"
 BOOT_DIR="${WORK_DIR}/boot"
 SEED_DIR="${WORK_DIR}/seed"
@@ -468,7 +427,7 @@ test -s "${BOOT_DIR}/vmlinuz" && test -s "${BOOT_DIR}/initrd"
 
 # Write meta-data and user-data safely without sed delimiter hazards
 cat > "${SEED_DIR}/meta-data" <<EOF
-instance-id: ac-linux-server-01
+instance-id: ac-linux-${INSTALL_ID}
 local-hostname: ${GUEST_HOSTNAME}
 EOF
 
@@ -516,6 +475,7 @@ autoinstall:
     - curtin in-target --target=/target -- systemctl enable ssh qemu-guest-agent
     - curtin in-target --target=/target -- mkdir -p /mnt/utm
     - curtin in-target --target=/target -- chmod 0555 /mnt/utm
+    - curtin in-target --target=/target -- /bin/sh -c "printf '%s\n' '${INSTALL_ID}' > /etc/ac-setup-install-id && chmod 0644 /etc/ac-setup-install-id"
   shutdown: poweroff
 EOF
 chmod 600 "${SEED_DIR}/user-data"
@@ -528,7 +488,8 @@ rm -f "${PW_HASH_FILE}"
   doc = YAML.safe_load(raw)
   ai = doc["autoinstall"] || raise("Missing autoinstall block")
   raise "Invalid version" unless ai["version"] == 1
-  raise "Missing identity password hash" unless ai.dig("identity", "password").to_s.start_with?("$6$")
+  pw = ai.dig("identity", "password").to_s
+  raise "Invalid identity password" unless pw == "!" || pw.start_with?("$6$")
   raise "Missing ssh authorized-keys" if Array(ai.dig("ssh", "authorized-keys")).empty?
   raise "Expected shutdown: poweroff" unless ai["shutdown"] == "poweroff"
 ' "${SEED_DIR}/user-data"
@@ -628,6 +589,7 @@ end run
 
 Invoke and verify:
 ```bash
+set -euo pipefail
 KERNEL_APPEND="autoinstall ds=nocloud cloud-config-url=/dev/null console=tty1 console=ttyS0,115200n8 ---"
 VM_UUID="$(osascript "${WORK_DIR}/create_vm.applescript" \
   "${VM_NAME}" "${VM_RAM_MIB}" "${VM_CPUS}" "65536" "${SSH_HOST_PORT}" \
@@ -654,6 +616,7 @@ save_state "VM_CREATED" "vm_uuid=${VM_UUID}"
 #### 6.1. Boot Installer, Capture PTTY Serial Output, and Poll With Hard Timeout (45 min)
 
 ```bash
+set -euo pipefail
 UTMCTL="/Applications/UTM.app/Contents/MacOS/utmctl"
 SERIAL_LOG="${LOG_DIR}/install-serial.log"
 : > "${SERIAL_LOG}"
@@ -739,19 +702,22 @@ on run argv
 end run
 ```
 
-Invoke, verify detachment, and boot from virtual disk:
+Invoke, verify detachment, boot from virtual disk, and **positively verify** both `qemu-guest-agent` capabilities and the unique Subiquity completion marker (`/etc/ac-setup-install-id`). A stopped VM alone never counts as a completed installation:
+
 ```bash
+set -euo pipefail
 osascript "${WORK_DIR}/detach_install_media.applescript" "${VM_UUID}"
 
 # Verify exactly 1 drive remains and 0 additional QEMU args remain
-osascript -e "tell application \"UTM\" to set c to configuration of virtual machine id \"${VM_UUID}\"
-tell application \"UTM\" to return {(count of drives of c), (count of qemu additional arguments of c)}"
+DETACH_CHECK="$(osascript -e "tell application \"UTM\" to set c to configuration of virtual machine id \"${VM_UUID}\"
+tell application \"UTM\" to return (count of drives of c) & \",\" & (count of qemu additional arguments of c)")"
+test "${DETACH_CHECK}" = "1,0"
 
 "${UTMCTL}" start "${VM_UUID}" --hide
 
-# Bounded wait (max 5 minutes) for SSH port on 127.0.0.1 and qemu-guest-agent
+# Bounded wait (max 5 minutes) for SSH port on 127.0.0.1
 BOOT_OK=0
-for i in $(seq 1 60); do
+for _ in $(seq 1 60); do
   if nc -z -w 2 127.0.0.1 "${SSH_HOST_PORT}" 2>/dev/null; then
     BOOT_OK=1
     break
@@ -759,64 +725,93 @@ for i in $(seq 1 60); do
   sleep 5
 done
 test "${BOOT_OK}" -eq 1
+
+# Validate qemu-guest-agent channel, root execution, output capture, and exit-code propagation
+QGA_UID=""
+for _ in $(seq 1 18); do
+  QGA_UID="$("${UTMCTL}" exec "${VM_UUID}" --cmd /usr/bin/id -u 2>/dev/null | tr -d '\r\n' || true)"
+  [ "${QGA_UID}" = "0" ] && break
+  sleep 5
+done
+test "${QGA_UID}" = "0"
+
+set +e
+"${UTMCTL}" exec "${VM_UUID}" --cmd /bin/sh -c 'exit 42' >/dev/null 2>&1
+QGA_RC=$?
+set -e
+test "${QGA_RC}" -eq 42
+
+# Positive installation completion proof: verify unique Subiquity late-command marker
+MARKER="$("${UTMCTL}" exec "${VM_UUID}" --cmd /bin/cat /etc/ac-setup-install-id | tr -d '\r\n')"
+test "${MARKER}" = "${INSTALL_ID}"
+
 save_state "UBUNTU_INSTALLED"
 ```
 
-- **Success criteria:** VM stopped cleanly after install, removable ISOs and temporary kernel args detached (`{1, 0}`), VM boots from disk, `127.0.0.1:${SSH_HOST_PORT}` accepts TCP connections, `state.json` records `UBUNTU_INSTALLED`.
-- **Failure / Recovery:** Inspect `${SERIAL_LOG}`. Never delete the VM automatically without student approval.
+- **Success criteria:** Removable ISOs and temporary kernel args detached (`1,0`), VM boots from disk, `127.0.0.1:${SSH_HOST_PORT}` responds, `utmctl exec` proves root execution (`id -u == 0`), output capture, and exit-code propagation (`42`), `/etc/ac-setup-install-id` matches `${INSTALL_ID}`, and state file records `UBUNTU_INSTALLED`.
+- **Failure / Recovery:** Inspect `${SERIAL_LOG}`. Never advance if `/etc/ac-setup-install-id` or `utmctl exec` self-test fails; never delete the VM automatically without student approval.
 
 ---
 
 ### Stage 7: `SSH_VERIFIED` (Out-of-Band Host-Key Verification & Scoped SSH Config)
 
-- **Preconditions:** `UBUNTU_INSTALLED` passed.
-- **Student approval required:** No (already approved in `PLAN_APPROVED`).
+- **Preconditions:** `UBUNTU_INSTALLED` passed (including verified `utmctl exec`).
+- **Student approval required:** Only if `~/.ssh/known_hosts` already contains a different key for `[127.0.0.1]:${SSH_HOST_PORT}` or `~/.ssh/config` has an unrelated conflicting `Host ${SSH_ALIAS}`.
 - **Exact operations:**
 
 #### 7.1. Verify Guest SSH Host Key Out-of-Band via `utmctl exec`
 
 ```bash
+set -euo pipefail
 UTMCTL="/Applications/UTM.app/Contents/MacOS/utmctl"
 
-# Wait briefly for qemu-guest-agent to come online (max 60s)
-GUEST_HOST_PUBKEY=""
-for i in $(seq 1 12); do
-  GUEST_HOST_PUBKEY="$("${UTMCTL}" exec "${VM_UUID}" --cmd /bin/cat /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | awk '{print $1, $2}' || true)"
-  [ -n "${GUEST_HOST_PUBKEY}" ] && break
-  sleep 5
-done
+GUEST_HOST_PUBKEY="$("${UTMCTL}" exec "${VM_UUID}" --cmd /bin/cat /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $1, $2}')"
 test -n "${GUEST_HOST_PUBKEY}"
 
 # Cross-check with ssh-keyscan on 127.0.0.1:${SSH_HOST_PORT}
 SCANNED_KEY="$(ssh-keyscan -t ed25519 -p "${SSH_HOST_PORT}" 127.0.0.1 2>/dev/null | awk '{print $2, $3}')"
 test "${GUEST_HOST_PUBKEY}" = "${SCANNED_KEY}"
 
-# Back up known_hosts and add ONLY the verified [127.0.0.1]:<port> entry
+# Preserve known_hosts: back up first, refuse silent replacement of an unrelated key
 KNOWN_HOSTS="${HOME}/.ssh/known_hosts"
 touch "${KNOWN_HOSTS}" && chmod 644 "${KNOWN_HOSTS}"
 cp "${KNOWN_HOSTS}" "${STATE_DIR}/known_hosts.bak.$(date +%Y%m%d%H%M%S)"
-ssh-keygen -R "[127.0.0.1]:${SSH_HOST_PORT}" -f "${KNOWN_HOSTS}" >/dev/null 2>&1 || true
-printf '[127.0.0.1]:%s %s\n' "${SSH_HOST_PORT}" "${GUEST_HOST_PUBKEY}" >> "${KNOWN_HOSTS}"
+if ssh-keygen -F "[127.0.0.1]:${SSH_HOST_PORT}" -f "${KNOWN_HOSTS}" >/dev/null 2>&1; then
+  if ! grep -Fq "${GUEST_HOST_PUBKEY}" "${KNOWN_HOSTS}"; then
+    echo "CONFLICT: Existing known_hosts entry for [127.0.0.1]:${SSH_HOST_PORT} differs; require explicit student approval before replacing." >&2
+    exit 1
+  fi
+else
+  printf '[127.0.0.1]:%s %s\n' "${SSH_HOST_PORT}" "${GUEST_HOST_PUBKEY}" >> "${KNOWN_HOSTS}"
+fi
 ```
 
-#### 7.2. Idempotently Update Scoped Block in `~/.ssh/config`
+#### 7.2. Idempotently Prepend Scoped Block in `~/.ssh/config` (First-Match Precedence & Conflict Check)
 
 ```bash
+set -euo pipefail
 SSH_CONFIG="${HOME}/.ssh/config"
 touch "${SSH_CONFIG}" && chmod 600 "${SSH_CONFIG}"
 cp "${SSH_CONFIG}" "${STATE_DIR}/ssh_config.bak.$(date +%Y%m%d%H%M%S)"
 
-# Replace existing managed block if present, otherwise append cleanly
-TMP_CFG="${WORK_DIR}/ssh_config.new"
+# Strip any previous managed block for this alias
+STRIPPED_CFG="${WORK_DIR}/ssh_config.stripped"
 awk -v b="# BEGIN ${SSH_ALIAS} (managed by ac-linux-setup)" \
     -v e="# END ${SSH_ALIAS} (managed by ac-linux-setup)" '
   $0 == b { skip=1; next }
   $0 == e { skip=0; next }
   !skip { print }
-' "${SSH_CONFIG}" > "${TMP_CFG}"
+' "${SSH_CONFIG}" > "${STRIPPED_CFG}"
 
-cat >> "${TMP_CFG}" <<EOF
+# Refuse to shadow an unrelated pre-existing Host alias
+if grep -iEq "^[[:space:]]*Host[[:space:]].*([[:space:]]|^)${SSH_ALIAS}([[:space:]]|$)" "${STRIPPED_CFG}"; then
+  echo "CONFLICT: Unrelated Host '${SSH_ALIAS}' already exists in ${SSH_CONFIG}; choose a different alias." >&2
+  exit 1
+fi
 
+# Prepend managed block at the TOP so it takes precedence over any earlier Host * wildcard
+TMP_CFG="${WORK_DIR}/ssh_config.new"
+cat > "${TMP_CFG}" <<EOF
 # BEGIN ${SSH_ALIAS} (managed by ac-linux-setup)
 Host ${SSH_ALIAS}
     HostName 127.0.0.1
@@ -826,19 +821,30 @@ Host ${SSH_ALIAS}
     IdentitiesOnly yes
     StrictHostKeyChecking yes
 # END ${SSH_ALIAS} (managed by ac-linux-setup)
-EOF
 
+EOF
+cat "${STRIPPED_CFG}" >> "${TMP_CFG}"
 chmod 600 "${TMP_CFG}"
 mv -f "${TMP_CFG}" "${SSH_CONFIG}"
 ```
 
-#### 7.3. Verify Effective Config, Localhost-Only Binding, and Noninteractive Login
+#### 7.3. Verify Effective Config, Strict Localhost-Only Binding, and Noninteractive Login
 
 ```bash
+set -euo pipefail
 ssh -G "${SSH_ALIAS}" | grep -E '^(hostname|port|user|identityfile|identitiesonly|stricthostkeychecking) '
-lsof -nP -iTCP:"${SSH_HOST_PORT}" -sTCP:LISTEN | grep -q '127\.0\.0\.1'
+
+# Verify listener exists on 127.0.0.1 AND NO wildcard/all-interface listener exists on this port
+LISTENERS="$(lsof -nP -iTCP:"${SSH_HOST_PORT}" -sTCP:LISTEN)"
+printf '%s\n' "${LISTENERS}" | grep -q "127\.0\.0\.1:${SSH_HOST_PORT}"
+if printf '%s\n' "${LISTENERS}" | grep -Eq "(\*|0\.0\.0\.0|\[::\]):${SSH_HOST_PORT}"; then
+  echo "ERROR: Port ${SSH_HOST_PORT} is exposed on a non-localhost interface!" >&2
+  exit 1
+fi
+
 ssh -o BatchMode=yes -o ConnectTimeout=10 "${SSH_ALIAS}" true
-ssh -o BatchMode=yes -o ConnectTimeout=10 "${SSH_ALIAS}" 'hostname && id -un && uname -m'
+test "$(ssh -o BatchMode=yes -o ConnectTimeout=10 "${SSH_ALIAS}" 'id -un')" = "${GUEST_USER}"
+test "$(ssh -o BatchMode=yes -o ConnectTimeout=10 "${SSH_ALIAS}" 'uname -m')" = "x86_64"
 save_state "SSH_VERIFIED"
 ```
 
@@ -856,6 +862,7 @@ save_state "SSH_VERIFIED"
 #### 8.1. Verify Kernel 9p Support, Guard `/mnt/utm`, and Try Direct 9p Mount
 
 ```bash
+set -euo pipefail
 UTMCTL="/Applications/UTM.app/Contents/MacOS/utmctl"
 
 "${UTMCTL}" exec "${VM_UUID}" --input --cmd /bin/bash -s <<'EOF'
@@ -927,6 +934,7 @@ fi
 #### 8.3. Mandatory Bidirectional & Normal-User Workspace Verification
 
 ```bash
+set -euo pipefail
 GUEST_PROBE=".ac_guest_probe_$(date +%s)_$$.tmp"
 HOST_PROBE=".ac_host_probe_$(date +%s)_$$.tmp"
 
@@ -962,6 +970,7 @@ save_state "WORKSPACE_VERIFIED" "mount_mode=${MOUNT_MODE}"
 - **Exact operations:**
 
 ```bash
+set -euo pipefail
 UTMCTL="/Applications/UTM.app/Contents/MacOS/utmctl"
 
 # Ensure base toolchain packages are present (using utmctl exec if any are missing)
@@ -1019,22 +1028,27 @@ save_state "TOOLCHAIN_VERIFIED"
 
 ---
 
-### Stage 10: `REBOOT_VERIFIED` (Full VM Reboot Persistence Check)
+### Stage 10: `REBOOT_VERIFIED` (Proven Reboot via `boot_id` + Repeated Workspace & Toolchain Checks)
 
 - **Preconditions:** `TOOLCHAIN_VERIFIED` passed.
 - **Student approval required:** No.
 - **Exact operations:**
 
 ```bash
+set -euo pipefail
 UTMCTL="/Applications/UTM.app/Contents/MacOS/utmctl"
+
+# Capture kernel boot_id before reboot
+BOOT_ID_BEFORE="$(ssh -o BatchMode=yes "${SSH_ALIAS}" 'cat /proc/sys/kernel/random/boot_id')"
+test -n "${BOOT_ID_BEFORE}"
 
 # Trigger clean reboot inside guest
 "${UTMCTL}" exec "${VM_UUID}" --cmd /sbin/reboot || true
 
-# Wait for SSH to drop, then wait up to 5 minutes for it to return
+# Wait for SSH to drop and return (max 5 minutes)
 sleep 12
 REBOOT_SSH_OK=0
-for i in $(seq 1 60); do
+for _ in $(seq 1 60); do
   if ssh -o BatchMode=yes -o ConnectTimeout=5 "${SSH_ALIAS}" true 2>/dev/null; then
     REBOOT_SSH_OK=1
     break
@@ -1043,7 +1057,12 @@ for i in $(seq 1 60); do
 done
 test "${REBOOT_SSH_OK}" -eq 1
 
-# Re-verify architecture, persistent mount(s), normal-user bidirectional write, and nasm
+# Prove a real reboot actually occurred
+BOOT_ID_AFTER="$(ssh -o BatchMode=yes "${SSH_ALIAS}" 'cat /proc/sys/kernel/random/boot_id')"
+test -n "${BOOT_ID_AFTER}"
+test "${BOOT_ID_BEFORE}" != "${BOOT_ID_AFTER}"
+
+# Repeat mandatory workspace + normal-user bidirectional write + NASM assembly checks after reboot
 REBOOT_PROBE=".ac_reboot_probe_$(date +%s)_$$.tmp"
 ssh -o BatchMode=yes "${SSH_ALIAS}" "
   set -euo pipefail
@@ -1053,12 +1072,28 @@ ssh -o BatchMode=yes "${SSH_ALIAS}" "
     mountpoint -q /mnt/utm-raw
   fi
   printf 'reboot-ok\n' > '/mnt/utm/${REBOOT_PROBE}'
-  command -v nasm gcc ld >/dev/null
+
+  TDIR='/mnt/utm/.ac_asm_reboot_\$\$'
+  mkdir -p \"\${TDIR}\"
+  trap 'rm -rf \"\${TDIR}\"' EXIT
+  cat > \"\${TDIR}/r.asm\" << 'ASM'
+global _start
+section .text
+_start:
+    mov rax, 60
+    xor rdi, rdi
+    syscall
+ASM
+  nasm -f elf64 \"\${TDIR}/r.asm\" -o \"\${TDIR}/r.o\"
+  ld \"\${TDIR}/r.o\" -o \"\${TDIR}/r\"
+  chmod +x \"\${TDIR}/r\"
+  \"\${TDIR}/r\"
 "
 grep -qx 'reboot-ok' "${SHARED_DIR}/${REBOOT_PROBE}"
 ssh -o BatchMode=yes "${SSH_ALIAS}" "rm -f '/mnt/utm/${REBOOT_PROBE}'"
+test ! -e "${SHARED_DIR}/${REBOOT_PROBE}"
 
-save_state "REBOOT_VERIFIED"
+save_state "REBOOT_VERIFIED" "boot_id=${BOOT_ID_AFTER}"
 ```
 
 - **Success criteria:** VM reboots cleanly, SSH reconnects without prompts, `/mnt/utm` (and `/mnt/utm-raw` if `bindfs`) auto-mounts, normal-user writes persist, `state.json` records `REBOOT_VERIFIED`.
